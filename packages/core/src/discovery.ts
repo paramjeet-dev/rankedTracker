@@ -16,15 +16,15 @@ const getState = async (k: string) => (await sql`select value from system_state 
 const setState = (k: string, v: unknown) => sql`insert into system_state (key, value, updated_at) values (${k}, ${sql.json(v as any)}, now())
   on conflict (key) do update set value = excluded.value, updated_at = now()`;
 
-export interface DiscoveryResult { action: "no_reference" | "done" | "max_batches" | "waiting" | "enqueued"; known?: number; knownPrev?: number; target?: number; enqueued?: number; batches?: number }
+export interface DiscoveryResult { action: "no_reference" | "done" | "max_batches" | "waiting" | "enqueued"; known?: number; knownPrev?: number; profiles?: number; newCurPct?: number | null; newPrevPct?: number | null; enqueued?: number; batches?: number }
 
 /**
  * Gap 1. A profile exposes only the player's CURRENT and PREVIOUS group, so a season's group tags can be found only until the second Monday after it
  * started (e.g. the Nov 2 season's tags are lost on Nov 16 05:00 UTC). Coverage is therefore tracked for both the current and the previous season.
  * Group membership is reshuffled each week, so old group tags say nothing about the new ones; the only way in is a player's profile.
- * Each tick (cheap) it compares the groups known for the current season with the biggest season seen so far and, while coverage is short,
+ * Each tick (cheap) it estimates coverage from the discovery yield (new groups per profile call) and, while coverage is short,
  * enqueues one more batch of profile jobs for random members of the most complete past season who weren't profiled since this season began.
- * A batch is only added once the previous one has mostly drained. Sampling is random, so coverage grows like 1 - e^(-profiles/groups).
+ * A batch is only added once the previous one has mostly drained. Sampling is random, so coverage grows like 1 - e^(-profiles/groups) and the yield falls as coverage rises.
  */
 export async function discoverCurrentSeason(now = Date.now()): Promise<DiscoveryResult> {
   const cur = currentSeasonId(now);
@@ -35,20 +35,28 @@ export async function discoverCurrentSeason(now = Date.now()): Promise<Discovery
   const st = (await getState("discovery")) ?? { seasonId: 0, batches: 0 };
   if (st.seasonId !== cur) { st.seasonId = cur; st.batches = 0; }
 
-  // reference: how many groups a full season has (largest seen) and which past season has the most complete rosters (sampling source)
-  const past = await sql<{ season_id: string; groups: number; members: number }[]>`
-    select season_id, count(*)::int as groups, coalesce(sum(members_total) filter (where roster_fetched_at is not null), 0)::int as members
+  // sampling source: the past season with the most rostered members (its members are the pool we profile)
+  const past = await sql<{ season_id: string; members: number }[]>`
+    select season_id, coalesce(sum(members_total) filter (where roster_fetched_at is not null), 0)::int as members
     from league_group where season_id < ${cur} group by season_id`;
   if (past.length === 0) return { action: "no_reference" };
-  const target = Math.max(...past.map((p) => p.groups));
   const source = past.reduce((a, b) => (b.members > a.members ? b : a));
   if (source.members === 0) return { action: "no_reference" };
 
-  const [{ known }] = await sql<{ known: number }[]>`select count(*)::int as known from league_group where season_id = ${cur}`;
-  const [{ knownPrev }] = await sql<{ knownPrev: number }[]>`select count(*)::int as "knownPrev" from league_group where season_id = ${cur - SEASON_LEN}`;
-  const base = { known, knownPrev, target, batches: st.batches };
-  const covered = (n: number) => n >= (target * targetPct) / 100;
-  if (covered(known) && covered(knownPrev)) { await setState("discovery", st); return { action: "done", ...base }; }
+  // Coverage by yield: profiles come from random members, so a profile reveals a not-yet-known group with probability (1 - coverage).
+  // Yield = new groups / successful profile calls over the last DISCOVERY_WINDOW_H hours; below (100 - targetPct)% means >= targetPct% covered.
+  // (Seasons keep growing, so comparing against another season's group count - the old rule - stops too early.)
+  const winH = envNum("DISCOVERY_WINDOW_H", 2), minProfiles = envNum("DISCOVERY_MIN_PROFILES", 5000);
+  const [{ profiles }] = await sql<{ profiles: number }[]>`select count(*)::int as profiles from fetch_log where at > now() - ${winH} * interval '1 hour' and endpoint = '/v1/players/:tag' and status = 200`;
+  const [{ known, knownPrev, newCur, newPrev }] = await sql<{ known: number; knownPrev: number; newCur: number; newPrev: number }[]>`
+    select count(*) filter (where season_id = ${cur})::int as known, count(*) filter (where season_id = ${cur - SEASON_LEN})::int as "knownPrev",
+           count(*) filter (where season_id = ${cur} and discovered_at > now() - ${winH} * interval '1 hour')::int as "newCur",
+           count(*) filter (where season_id = ${cur - SEASON_LEN} and discovered_at > now() - ${winH} * interval '1 hour')::int as "newPrev"
+    from league_group where season_id >= ${cur - SEASON_LEN}`;
+  const pctOf = (n: number) => (profiles ? Math.round((1000 * n) / profiles) / 10 : null);
+  const base = { known, knownPrev, profiles, newCurPct: pctOf(newCur), newPrevPct: pctOf(newPrev), batches: st.batches };
+  const covered = profiles >= minProfiles && (100 * newCur) / profiles < 100 - targetPct && (100 * newPrev) / profiles < 100 - targetPct;
+  if (covered) { await setState("discovery", st); return { action: "done", ...base }; }
   if (st.batches >= maxBatches) { await setState("discovery", st); return { action: "max_batches", ...base }; }
 
   const [{ backlog }] = await sql<{ backlog: number }[]>`select count(*)::int as backlog from job where status = 'queued' and priority = ${DISCOVERY_PRIORITY} and kind = 'profile'`;

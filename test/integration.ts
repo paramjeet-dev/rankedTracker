@@ -104,12 +104,16 @@ await sql`update player set last_profiled_at = to_timestamp(${CUR + 10}) where t
 const d2 = await core.discoverCurrentSeason(nowC);
 assert.equal(d2.enqueued, d1.enqueued! - 1, "players profiled since the season began are skipped");
 await sql`delete from job where priority = 0`;
+await sql`insert into fetch_log (endpoint, status, ms) select '/v1/players/:tag', 200, 5 from generate_series(1, 6000)`; // enough profile calls in the window to judge the yield
 await sql`insert into league_group (season_id, group_tag, tier_id, probe_player_tag) values (${CUR}, '#NEW', 105000030, '#AAA')`;
-assert.equal((await core.discoverCurrentSeason(nowC)).action, "enqueued", "current season covered but the previous one (its tags vanish first) is not");
-await sql`delete from job where priority = 0`;
 await sql`select ensure_season(${CUR - WEEK}::bigint)`;
+await sql`insert into league_group (season_id, group_tag, tier_id, probe_player_tag) select ${CUR - WEEK}, '#P' || g, 105000030, '#AAA' from generate_series(1, 300) g`;
+await sql`delete from job where priority = 0`;
+const dy = await core.discoverCurrentSeason(nowC);
+assert.equal(dy.action, "enqueued", "300 new previous-season groups in 6000 profiles (5%) is far from covered"); assert.equal(dy.newPrevPct, 5);
+await sql`delete from job where priority = 0`; await sql`delete from league_group where season_id = ${CUR - WEEK} and group_tag like '#P%'`;
 await sql`insert into league_group (season_id, group_tag, tier_id, probe_player_tag) values (${CUR - WEEK}, '#PREV', 105000030, '#AAA')`;
-assert.equal((await core.discoverCurrentSeason(nowC)).action, "done", "stops once current and previous seasons are covered");
+assert.equal((await core.discoverCurrentSeason(nowC)).action, "done", "yield below 1% for both seasons -> stop");
 await sql`delete from job where priority = 0`; delete process.env.DISCOVERY_BATCH;
 
 // ---- player_season refresh after a season ends (gap 2) ----
@@ -141,6 +145,9 @@ await core.saveHistory("#AAA", [{ seasonId: SEASON, tierId: 105000033, trophies:
 const [aaa] = await sql`select placement, source, max_battles from player_season where season_id = ${SEASON} and player_tag = '#AAA'`;
 assert.deepEqual([aaa.placement, aaa.source, aaa.max_battles], [2, "api", 8], "history replaces the derived row");
 const [dc] = await sql`select value from system_state where key = 'derived_check'`; assert.deepEqual(dc.value, { n: 1, placement: 1, tier: 0, trophies: 0 }, "disagreement with the derived placement is counted");
+await core.saveHistory("#DUP", [{ seasonId: SEASON, tierId: 105000033, trophies: 1, placement: 1, attackWins: 0, attackLosses: 0, defenseWins: 0, defenseLosses: 0, defenseStars: 0, maxBattles: 0 }, { seasonId: SEASON, tierId: 105000033, trophies: 2, placement: 1, attackWins: 0, attackLosses: 0, defenseWins: 0, defenseLosses: 0, defenseStars: 0, maxBattles: 0 }]); // duplicate season in one response must not throw
+await core.saveHistory("#DUP", [{ seasonId: SEASON, tierId: 105000033, trophies: 1, placement: 1, attackWins: 0, attackLosses: 0, defenseWins: 0, defenseLosses: 0, defenseStars: 0, maxBattles: 0 }, { seasonId: SEASON, tierId: 105000033, trophies: 2, placement: 1, attackWins: 0, attackLosses: 0, defenseWins: 0, defenseLosses: 0, defenseStars: 0, maxBattles: 0 }]);
+assert.equal((await sql`select trophies from player_season where player_tag = '#DUP' and season_id = ${SEASON}`)[0].trophies, 2, "a season repeated in one history response is stored once");
 await core.derivePlayerSeasons(SEASON); assert.equal((await sql`select source from player_season where season_id = ${SEASON} and player_tag = '#AAA'`)[0].source, "api", "a later derive never overwrites an api row");
 
 // claim order: the oldest season first, even against a newer season's higher priority; unseasoned kinds still follow priority

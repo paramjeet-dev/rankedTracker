@@ -27,6 +27,7 @@
     "migrate": "node --env-file=.env --import tsx scripts/migrate.ts",
     "backfill:job-season": "node --env-file=.env --import tsx scripts/backfill-job-season.ts",
     "seasons": "node --env-file=.env --import tsx scripts/seasons.ts",
+    "requeue-logs": "node --env-file=.env --import tsx scripts/requeue-logs.ts",
     "trim-queue": "node --env-file=.env --import tsx scripts/trim-queue.ts",
     "cleanup": "node --env-file=.env --import tsx scripts/cleanup.ts",
     "bench": "node --env-file=.env --import tsx scripts/bench.ts",

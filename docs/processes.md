@@ -30,9 +30,10 @@ the roster worker then queues all missing member logs (top 5 = priority 1, promo
 `ParseError`, fails the job at once, and the raw response stays in `data/raw/` for reprocessing.
 
 ## Weekly upkeep (scheduler, every 5 min; `packages/core/src/discovery.ts`)
-- **New-group discovery.** Groups reshuffle each season, so the only way to a new group is a member's profile. While the current season has fewer known groups than
-  `DISCOVERY_TARGET_PCT` (99) of the largest season seen, it queues a batch (`DISCOVERY_BATCH`, 25000; max `DISCOVERY_MAX_BATCHES`, 10 per season) of profile jobs at priority 0
-  for random members of the most complete past season not yet profiled this season. The next batch waits until the previous one has mostly drained.
+- **New-group discovery.** Groups reshuffle each season, so the only way to a new group is a member's profile. Coverage is estimated from the yield (new groups per successful profile call over the last
+  `DISCOVERY_WINDOW_H`=2 hours, at least `DISCOVERY_MIN_PROFILES`=5000 calls): a random profile reveals an unknown group with probability 1 - coverage, so a yield under `100 - DISCOVERY_TARGET_PCT` (1%) means 99% covered.
+  Until then it queues a batch (`DISCOVERY_BATCH`, 25000; max `DISCOVERY_MAX_BATCHES`, 10 per season) of profile jobs at priority 0 for random members of the most complete past season not yet profiled this season.
+  The next batch waits until the previous one has mostly drained.
 - **Previous season too.** A profile only exposes the current and previous group, so a season's group tags are findable only until the second Monday after it starts; coverage is checked for both seasons.
 - **Post-season player_season.** At +1h/+24h/+72h/+6d after a season ends, `player_season` rows are *derived* from the rosters (tier = group tier, placement = rank by trophies, ties by average attack stars; `source='derived'`, no API call) and `history` is queued for a `HISTORY_SAMPLE_PCT` (3) sample. `history` rows replace derived ones; disagreements accumulate in `system_state` key `derived_check` (`select value from system_state where key='derived_check'`).
 - State lives in `system_state` keys `discovery` and `history_refresh`. Raise `RPS_PROFILE` and `RPS_HISTORY` for the Monday catch-up (about 100k profiles + up to ~2M histories on a first run).
