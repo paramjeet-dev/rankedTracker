@@ -31,6 +31,7 @@ try {
   await core.cocPrefetch(paths.map((p, i) => ({ path: p, kind: "player", key: `P${i}` })));
   const batchMs = Date.now() - t0, callsAfterBatch = upstreamCalls;
   assert.equal(callsAfterBatch, 250, "every path reached the official API exactly once");
+  const bs = core.batchStats(); assert.deepEqual([bs.batches, bs.calls], [3, 250], "batch counters: 250 calls in 3 batches"); assert.equal(core.batchStats().batches, 0, "counters reset on read");
   let ok = 0, notFound = 0;
   for (let i = 0; i < paths.length; i++) {
     try { const j = await core.cocGet(paths[i], { kind: "player", key: `P${i}` }); assert.equal(j.echo, paths[i], "result matches its own request (order preserved)"); assert.equal(j.auth, "Bearer k"); ok++; }

@@ -65,6 +65,9 @@ const MAX_INFLIGHT = envNum("CLIENT_MAX_INFLIGHT", 48);
 const SLOW_MS = envNum("CLIENT_SLOW_MS", 4000); // a single round trip slower than this counts as congestion
 const limiter = new Limiter(Math.min(12, MAX_INFLIGHT), 2, MAX_INFLIGHT);
 export const limiterState = () => ({ limit: Math.floor(limiter.limit), inflight: limiter.inflight });
+// batch size counters (read-and-reset by the worker's 30 s log line): tiny batches waste HTTP slots, which are scarce (CLIENT_MAX_INFLIGHT)
+let bCount = 0, bCalls = 0;
+export const batchStats = () => { const r = { batches: bCount, calls: bCalls }; bCount = 0; bCalls = 0; return r; };
 
 // per-process pacing (each worker process has its own requests_per_second); a batch of n calls takes n slots
 let interval = 0, nextSlot = 0;
@@ -129,9 +132,10 @@ export async function cocPrefetch(reqs: PrefetchReq[]) {
   if (!batchSupported || reqs.length === 0) return;
   for (const [p, e] of cache) if (Date.now() - e.at > 300_000) cache.delete(p);
   await waitOpen();
-  const chunks: PrefetchReq[][] = []; for (let i = 0; i < reqs.length; i += 100) chunks.push(reqs.slice(i, i + 100));
+  const chunks: PrefetchReq[][] = []; const BATCH = Math.max(1, Math.min(100, envNum("CLIENT_BATCH_SIZE", 100))); // a batch returns only when its slowest call does: smaller batches limit the straggler effect
+  for (let i = 0; i < reqs.length; i += BATCH) chunks.push(reqs.slice(i, i + BATCH));
   await Promise.all(chunks.map(async (chunk) => {
-    await pace(chunk.length); await limiter.acquire();
+    await pace(chunk.length); await limiter.acquire(); bCount++; bCalls += chunk.length;
     const t0 = Date.now(); let out: RawResult;
     try { out = await rawPost("/v1batch", { paths: chunk.map((c) => c.path) }); consecFail = 0; limiter.release(Date.now() - t0 < SLOW_MS + 60 * chunk.length); }
     catch (e: any) {
