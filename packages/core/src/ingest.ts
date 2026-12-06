@@ -32,7 +32,14 @@ export async function discoverGroup(seasonId: number, groupTag: string, probeTag
   if (!g.roster_fetched_at && seasonId >= oldestServedSeasonId()) await enqueueMany([{ kind: "roster", dedupeKey: `${seasonId}:${groupTag}`, payload: { seasonId, groupTag, probeTag }, priority }]);
 }
 
+let dupeSeasonsLogged = 0;
 export async function saveHistory(tag: string, rows: HistoryRow[]) {
+  // The API can list one season twice for a player; one upsert may not touch the same row twice ("cannot affect row a second time"). Keep the entry with more activity (later one on a tie).
+  const act = (x: HistoryRow) => (x.attackWins || 0) + (x.attackLosses || 0) + (x.defenseWins || 0) + (x.defenseLosses || 0);
+  const best = new Map<number, HistoryRow>();
+  for (const r of rows) { const cur = best.get(r.seasonId); if (!cur || act(r) >= act(cur)) best.set(r.seasonId, r); }
+  if (best.size < rows.length && dupeSeasonsLogged++ < 5) console.warn("history: duplicate season entries for", tag, JSON.stringify(rows.filter((r) => rows.filter((o) => o.seasonId === r.seasonId).length > 1)));
+  rows = [...best.values()];
   for (const r of rows) await ensureSeason(r.seasonId);
   if (rows.length && process.env.DERIVED_CHECK !== "0") { // validate derived rows (built from rosters) against the real thing
     const [c] = await sql<{ n: number; placement: number; tier: number; trophies: number }[]>`

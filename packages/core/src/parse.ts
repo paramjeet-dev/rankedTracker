@@ -62,8 +62,10 @@ export function parseGroup(j: any, probeTag: string): Group {
   const add = (attacker: string, defender: string, e: any, side: "atk" | "def") => {
     if (typeof e.opponentPlayerTag !== "string") throw new ParseError(`group: log entry without opponentPlayerTag; keys=${Object.keys(e ?? {})}`);
     const stars = fin(e.stars, "stars"), destruction = fin(e.destructionPercentage, "destructionPercentage");
-    const d = new Date(e.creationTime); if (Number.isNaN(d.getTime())) throw new ParseError(`group: bad creationTime ${JSON.stringify(e.creationTime)}`);
-    const time = d.toISOString();
+    const d0 = new Date(e.creationTime); if (Number.isNaN(d0.getTime())) throw new ParseError(`group: bad creationTime ${JSON.stringify(e.creationTime)}`);
+    // The attacker's and the defender's log can stamp the same battle a fraction of a second apart (one has whole seconds, the other milliseconds).
+    // Round to the nearest second so both entries share one key and merge instead of becoming two battles.
+    const time = new Date(Math.round(d0.getTime() / 1000) * 1000).toISOString();
     const key = `${attacker}|${defender}|${time}`;
     const rep = e.trophies === undefined || e.trophies === null ? null : Number(e.trophies);
     const b = byKey.get(key) ?? { attacker, defender, time, stars, destruction, attackerGain: attackerTrophies(stars, destruction), defenderGain: defenderTrophies(stars, destruction), atkRep: null, defRep: null };
