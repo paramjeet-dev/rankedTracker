@@ -3,3 +3,4 @@ export * from "./client.js"; export * from "./raw.js"; export * from "./parse.js
 export * from "./ingest.js"; export * from "./runner.js";
 export * from "./analytics.js"; export * from "./aggregate.js";
 export * from "./tier.js"; export * from "./cleanup.js"; export * from "./discovery.js";
+export * from "./layers.js";

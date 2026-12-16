@@ -73,6 +73,8 @@ export async function inspectSeason(s: number, opts: AggOpts, now = Date.now()):
   const [g] = await sql<{ n: number }[]>`select count(*)::int n from league_group where season_id = ${s} and tier_id between ${T_MIN} and ${T_MAX}`;
   const [b] = await sql<{ n: number }[]>`select coalesce((select reltuples::bigint from pg_class where relname = ${"battle_" + s}), 0) n`;
   const base = { season: s, members: m.members, finalLogs: m.fin, coverage: m.members ? m.fin / m.members : 0, groups: g.n, battles: Number(b.n), failed: 0 };
+  const arch = await getState(`archive:${s}`);
+  if (arch?.status === "dropped") return { ...base, ready: false, reason: "raw battles are archived to Parquet and dropped from Postgres: restore them first (npm run archive -- restore <id>)" };
   const endsAt = s + WEEK;
   if (now / 1000 < endsAt + opts.graceH * 3600)
     return { ...base, ready: false, reason: `not ready until ${new Date((endsAt + opts.graceH * 3600) * 1000).toISOString().slice(0, 16)}Z (season end + ${opts.graceH}h: the +72h roster sweep must finish)` };
