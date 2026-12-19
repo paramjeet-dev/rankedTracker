@@ -194,3 +194,4 @@ export async function runExport(o: { season?: number; force?: boolean; keepLast?
   log("export", `core.sqlite ${(coreBytes / 2 ** 20).toFixed(0)} MB | total in ${dir}: ${(total / 1024).toFixed(2)} GB over ${files.length} files`);
   return { dir, files, totalGB: gb(total * 2 ** 20) };
 }
+export * from "./static.js";

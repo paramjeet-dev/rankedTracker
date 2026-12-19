@@ -36,13 +36,17 @@
     "bench:export": "node --env-file=.env --import tsx scripts/export-bench-paths.ts",
     "layers": "node --env-file=.env --import tsx scripts/layers.ts",
     "archive": "node --env-file=.env --import tsx scripts/archive.ts",
-    "export:sqlite": "node --env-file=.env --import tsx scripts/export-sqlite.ts"
+    "export:sqlite": "node --env-file=.env --import tsx scripts/export-sqlite.ts",
+    "export:static": "node --env-file=.env --import tsx scripts/export-static.ts",
+    "publish:r2": "node --env-file=.env --import tsx scripts/publish-r2.ts",
+    "web:dev": "node --env-file=.env --import tsx scripts/serve-web.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "@electric-sql/pglite": "^0.3.0",
-    "@electric-sql/pglite-socket": "^0.0.20"
+    "@electric-sql/pglite-socket": "^0.0.20",
+    "@aws-sdk/client-s3": "^3.0.0"
   }
 }

@@ -10,7 +10,7 @@ SELECT sid, '#G' || g, 105000026 + (g - 1) / 30, to_timestamp(sid + 604800 + 864
 
 -- unique trophies per group: random permutation of 1..100 * 13 + 300
 INSERT INTO group_member (season_id, group_tag, player_tag, player_name, trophies, attack_wins, attack_losses, defense_wins, defense_losses, log_final, log_fetched_at)
-SELECT sid, '#G' || g, 'P' || g || '_' || k, 'n', 300 + 13 * row_number() OVER (PARTITION BY sid, g ORDER BY random()), 5, 5, 5, 5, true, to_timestamp(sid + 604800 + 86400)
+SELECT sid, '#G' || g, '#P' || g || '_' || k, 'n', 300 + 13 * row_number() OVER (PARTITION BY sid, g ORDER BY random()), 5, 5, 5, 5, true, to_timestamp(sid + 604800 + 86400)
 FROM sx, generate_series(1, 240) g, generate_series(1, 100) k;
 
 INSERT INTO battle (season_id, group_tag, attacker_tag, defender_tag, battle_time, stars, destruction, attacker_gain, defender_gain, atk_log_reported, def_log_reported)
@@ -19,13 +19,13 @@ SELECT sid, grp, a, d, to_timestamp(sid + 3600 * j + k), st,
        CASE st WHEN 3 THEN 40 WHEN 2 THEN 24 WHEN 1 THEN 10 ELSE 2 END,
        CASE st WHEN 3 THEN 0 WHEN 2 THEN 16 WHEN 1 THEN 30 ELSE 38 END, 0, 0
 FROM (
-  SELECT sid, '#G' || g grp, 'P' || g || '_' || k a, 'P' || g || '_' || d2 d, j, k,
+  SELECT sid, '#G' || g grp, '#P' || g || '_' || k a, '#P' || g || '_' || d2 d, j, k,
          greatest(0, least(3, floor(random() * 3 + (ma.trophies - md.trophies) / 400.0 + 0.5)))::int st
   FROM (SELECT sid, g, k, j, CASE WHEN dd >= k THEN dd + 1 ELSE dd END d2
         FROM (SELECT sx.sid, g, k, j, 1 + floor(random() * 99)::int dd
               FROM sx, generate_series(1, 240) g, generate_series(1, 100) k, generate_series(1, 10) j) r0) q
-  JOIN group_member ma ON ma.season_id = q.sid AND ma.group_tag = '#G' || q.g AND ma.player_tag = 'P' || q.g || '_' || q.k
-  JOIN group_member md ON md.season_id = q.sid AND md.group_tag = '#G' || q.g AND md.player_tag = 'P' || q.g || '_' || q.d2
+  JOIN group_member ma ON ma.season_id = q.sid AND ma.group_tag = '#G' || q.g AND ma.player_tag = '#P' || q.g || '_' || q.k
+  JOIN group_member md ON md.season_id = q.sid AND md.group_tag = '#G' || q.g AND md.player_tag = '#P' || q.g || '_' || q.d2
 ) z
 ON CONFLICT DO NOTHING;
 

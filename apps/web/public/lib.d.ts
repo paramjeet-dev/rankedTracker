@@ -1,0 +1,10 @@
+export const BUCKETS: { p: number; g: number; n: number };
+export const ROW: string[]; export const MEMBER: string[]; export const WEEK: number;
+export function fnv1a(s: string): number; export function bucket(key: string, n: number): number;
+export function normName(s: unknown): string; export function hex(s: string): string; export function cleanTag(t: string): string;
+export function getJson(base: string, path: string, o?: { optional?: boolean }): Promise<any>;
+export function loadManifest(base: string): Promise<any>;
+export function getPlayer(base: string, m: any, tag: string): Promise<any>;
+export function getGroup(base: string, m: any, season: number | string, grp: string): Promise<any>;
+export function getSeasonOverview(base: string, m: any, id: number | string): Promise<any>;
+export function searchNames(base: string, m: any, q: string, limit?: number): Promise<any[]>;
