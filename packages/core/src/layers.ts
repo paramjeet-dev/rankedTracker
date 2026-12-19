@@ -14,7 +14,8 @@ import { sql } from "./db.js";
 import { log } from "./config.js";
 import { type AggOpts, stopFlag, iso, freeGb, seasonState, AGG_VERSION } from "./aggregate.js";
 
-export const LAYERS_VERSION = 1; // bump when the logic changes: done seasons then rebuild
+export const LAYERS_VERSION = 1;
+export const RULES_VERSION = 2; // bump to re-learn the rules and cutoffs of finished seasons WITHOUT rebuilding the (slow) player profiles // bump when the logic changes: done seasons then rebuild
 const WEEK = 604800, T_MIN = 105000026, T_MAX = 105000033, BUCKET = 12, FULL = 100, BUBBLE = 40; // BUBBLE: one 3-star attack is worth 40 trophies
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -59,12 +60,34 @@ export function layersAction(info: LayersInfo, st: any, agg: any, rebuild: boole
   if (st.status === "building") return st.version === LAYERS_VERSION ? "resume" : "build";
   if (st.version !== LAYERS_VERSION) return "build";
   if (st.aggDoneAt !== agg?.doneAt) return "STALE -> rebuild (aggregator rebuilt)";
+  if (st.rulesVersion !== RULES_VERSION) return "rules refresh (re-learn rules + cutoffs only)";
   if (!st.rulesAllObserved && info.nextRows > st.nextRows * 1.2 + 1000) return "STALE -> rebuild (next-season outcomes arrived)";
   return "up to date";
 }
 
 type RankRow = { tier_id: number; rank: number; n: number; promoted: number; stayed: number; demoted: number };
 interface Rule { promote_n: number; demote_n: number; promote_basis: string; demote_basis: string; groups: number; known_share: number }
+
+
+/** Pure rule detection for one tier from outcomes by final rank (groups of 100). Exported for tests. */
+export function deriveTierRule(groups: number, rk: Map<number, RankRow>) {
+  const g = { groups };
+  // sample size, not coverage: the bottom ranks are less often seen next season (inactive players) but the promoted/demoted share among those seen is still exact
+  const enough = (r?: RankRow) => !!r && r.n >= Math.max(20, 0.2 * g.groups);
+  let pn = 0, dn = 0, pObs = false, dObs = false, pInf = false, dInf = false;
+  if (g.groups >= 30 && enough(rk.get(1))) { for (let r = 1; r <= FULL; r++) { const x = rk.get(r); if (enough(x) && x!.promoted / x!.n >= 0.5) pn = r; else break; } pObs = pn >= 5 && pn <= 80; }
+  if (g.groups >= 30 && enough(rk.get(FULL))) { for (let r = FULL; r >= 1; r--) { const x = rk.get(r); if (enough(x) && x!.demoted / x!.n >= 0.5) dn++; else break; } dObs = dn >= 5 && dn <= 60; }
+  // A side that leads OUT of the tracked tiers (promotion from 33, demotion from 26) cannot be observed, but its players vanish from the next-season data:
+  // the number of ranks at the edge whose known count collapses is the rule.
+  if (g.groups >= 30 && (!pObs || !dObs)) {
+    const mid = [...Array(21).keys()].map((i) => rk.get(40 + i)?.n ?? 0).sort((a, b) => a - b)[10]; // median known count in the middle ranks
+    if (mid >= Math.max(20, 0.5 * g.groups)) {
+      if (!pObs) { let k = 0; while (k < FULL && (rk.get(k + 1)?.n ?? 0) < 0.2 * mid) k++; if (k >= 5 && k <= 80 && (rk.get(k + 1)?.n ?? 0) >= 0.5 * mid) { pn = k; pInf = true; } }
+      if (!dObs) { let k = 0; while (k < FULL && (rk.get(FULL - k)?.n ?? 0) < 0.2 * mid) k++; if (k >= 5 && k <= 60 && (rk.get(FULL - k)?.n ?? 0) >= 0.3 * mid) { dn = k; dInf = true; } }
+    }
+  }
+  return { pn, dn, pObs, dObs, pInf, dInf };
+}
 
 /** Learn the promotion / demotion counts per tier from what actually happened to the players of groups with exactly 100 members. */
 export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>; allObserved: boolean; outcomeShare: number }> {
@@ -96,8 +119,8 @@ export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>;
   });
   const prevPromo = new Map<number, number>(), prevDemo = new Map<number, number>();
   // carry sources are separate: a tier may have an observed promote side but not an observed demote side in an earlier season
-  for (const r of await sql<{ tier_id: number; promote_n: number }[]>`select distinct on (tier_id) tier_id, promote_n from league_rules_empirical where season_id < ${s} and promote_basis = 'observed' order by tier_id, season_id desc`) prevPromo.set(r.tier_id, r.promote_n);
-  for (const r of await sql<{ tier_id: number; demote_n: number }[]>`select distinct on (tier_id) tier_id, demote_n from league_rules_empirical where season_id < ${s} and demote_basis = 'observed' order by tier_id, season_id desc`) prevDemo.set(r.tier_id, r.demote_n);
+  for (const r of await sql<{ tier_id: number; promote_n: number }[]>`select distinct on (tier_id) tier_id, promote_n from league_rules_empirical where season_id < ${s} and promote_basis in ('observed','inferred') order by tier_id, season_id desc`) prevPromo.set(r.tier_id, r.promote_n);
+  for (const r of await sql<{ tier_id: number; demote_n: number }[]>`select distinct on (tier_id) tier_id, demote_n from league_rules_empirical where season_id < ${s} and demote_basis in ('observed','inferred') order by tier_id, season_id desc`) prevDemo.set(r.tier_id, r.demote_n);
   const cfg = new Map((await sql<{ tier_id: number; promote_rate: number; demote_rate: number }[]>`select tier_id, promote_rate, demote_rate from league_tier`).map((r) => [Number(r.tier_id), r]));
 
   const rules = new Map<number, Rule>();
@@ -105,15 +128,12 @@ export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>;
   for (const g of rows.groups) {
     const t = Number(g.tier_id); known += g.known; total += g.members;
     const rk = new Map(rows.rank.filter((r) => Number(r.tier_id) === t).map((r) => [r.rank, r]));
-    const enough = (r?: RankRow) => !!r && r.n >= 0.5 * g.groups;
-    let pn = 0, dn = 0, pObs = false, dObs = false;
-    if (g.groups >= 30 && enough(rk.get(1))) { for (let r = 1; r <= FULL; r++) { const x = rk.get(r); if (enough(x) && x!.promoted / x!.n >= 0.5) pn = r; else break; } pObs = pn >= 5 && pn <= 80; }
-    if (g.groups >= 30 && enough(rk.get(FULL))) { for (let r = FULL; r >= 1; r--) { const x = rk.get(r); if (enough(x) && x!.demoted / x!.n >= 0.5) dn++; else break; } dObs = dn >= 5 && dn <= 60; }
+    const { pn, dn, pObs, dObs, pInf, dInf } = deriveTierRule(g.groups, rk);
     const c = cfg.get(t);
-    const promote_n = pObs ? pn : prevPromo.get(t) ?? Math.ceil(Number(c?.promote_rate ?? 0.25) * FULL);
-    const demote_n = dObs ? dn : prevDemo.get(t) ?? Math.ceil(Number(c?.demote_rate ?? 0.15) * FULL);
-    const promote_basis = pObs ? "observed" : prevPromo.has(t) ? "carried" : "config", demote_basis = dObs ? "observed" : prevDemo.has(t) ? "carried" : "config";
-    if (!pObs || !dObs) allObserved = false;
+    const promote_n = pObs || pInf ? pn : prevPromo.get(t) ?? Math.ceil(Number(c?.promote_rate ?? 0.25) * FULL);
+    const demote_n = dObs || dInf ? dn : prevDemo.get(t) ?? Math.ceil(Number(c?.demote_rate ?? 0.15) * FULL);
+    const promote_basis = pObs ? "observed" : pInf ? "inferred" : prevPromo.has(t) ? "carried" : "config", demote_basis = dObs ? "observed" : dInf ? "inferred" : prevDemo.has(t) ? "carried" : "config";
+    if (!(pObs || pInf) || !(dObs || dInf)) allObserved = false; // 'observed' or 'inferred' on both sides counts as resolved
     rules.set(t, { promote_n, demote_n, promote_basis, demote_basis, groups: g.groups, known_share: g.members ? g.known / g.members : 0 });
   }
   // tiers with fewer than 100-member groups still need a rule row for the cutoffs step
@@ -137,7 +157,7 @@ export async function buildLayers(s: number, opts: AggOpts, info: LayersInfo): P
   const startedAt = Date.now();
   let cursor = "", acc = { chunks: 0, battles: 0, profileRows: 0, cutoffRows: 0 }, meta: any = {};
   if (prev?.status === "building" && prev.version === LAYERS_VERSION && prev.aggDoneAt === agg.doneAt) { cursor = prev.cursor ?? ""; acc = { ...acc, ...prev.acc }; meta = prev.meta ?? {}; log("layers", `resuming ${iso(s)} after group ${cursor || "(start)"}`); }
-  const base = { version: LAYERS_VERSION, aggDoneAt: agg.doneAt, startedAt: prev?.startedAt ?? new Date(startedAt).toISOString(), nextRows: info.nextRows };
+  const base = { version: LAYERS_VERSION, rulesVersion: RULES_VERSION, aggDoneAt: agg.doneAt, startedAt: prev?.startedAt ?? new Date(startedAt).toISOString(), nextRows: info.nextRows };
 
   if (!meta.rulesDone) {
     log("layers", `${iso(s)}: learning promotion rules from next-season outcomes (${info.nextRows.toLocaleString()} next-season rows known)`);
@@ -174,16 +194,7 @@ async function runChunk(s: number, tags: string[], o: AggOpts, stateFor: (c: { b
     await tx.unsafe(`set local work_mem = '${o.workMem}'`);
     await tx.unsafe(`set local statement_timeout = '30min'`);
     await tx.unsafe(`set local lock_timeout = '30s'`);
-    // members of the chunk's groups with their final rank (same tie-break as derivePlayerSeasons: trophies, then average attack stars)
-    await tx`create temp table mr on commit drop as
-      select gm.group_tag, gm.player_tag, gm.trophies, gm.log_final, lg.tier_id,
-             row_number() over (partition by gm.group_tag order by gm.trophies desc nulls last, coalesce(st.avg_stars, 0) desc, gm.player_tag)::int rk,
-             count(*) over (partition by gm.group_tag)::int n
-      from group_member gm
-      join league_group lg on lg.season_id = gm.season_id and lg.group_tag = gm.group_tag
-      left join player_season_stats st on st.season_id = gm.season_id and st.player_tag = gm.player_tag
-      where gm.season_id = ${s} and gm.group_tag = any(${tags}) and lg.tier_id between ${T_MIN} and ${T_MAX}`;
-    await tx`create index on mr (group_tag, player_tag)`;
+    await makeMr(tx, s, tags);
     await tx`create temp table gs on commit drop as
       select group_tag, count(trophies)::int tn, sum(trophies)::float8 sum_tr, stddev_pop(trophies)::float8 sd from mr group by 1`;
     await tx`create temp table be on commit drop as
@@ -229,7 +240,30 @@ async function runChunk(s: number, tags: string[], o: AggOpts, stateFor: (c: { b
         avg_def_gain = excluded.avg_def_gain, def_log_complete = excluded.def_log_complete, sos_attacks = excluded.sos_attacks, avg_opp_trophies = excluded.avg_opp_trophies,
         avg_opp_diff = excluded.avg_opp_diff, avg_opp_rank_pct = excluded.avg_opp_rank_pct, sos_delta = excluded.sos_delta, sos_z = excluded.sos_z`;
 
-    const cut = await tx`
+    const cut = await upsertCutoffs(tx, s);
+
+    const res = { battles, profile: prof.count, cutoffs: cut.count };
+    await setStateOn(tx, `layers:${s}`, stateFor(res));
+    return res;
+  });
+}
+
+/** temp table `mr`: the members of the given groups with their final rank (same tie-break as derivePlayerSeasons: trophies, then average attack stars) */
+async function makeMr(tx: any, s: number, tags: string[]) {
+    await tx`create temp table mr on commit drop as
+      select gm.group_tag, gm.player_tag, gm.trophies, gm.log_final, lg.tier_id,
+             row_number() over (partition by gm.group_tag order by gm.trophies desc nulls last, coalesce(st.avg_stars, 0) desc, gm.player_tag)::int rk,
+             count(*) over (partition by gm.group_tag)::int n
+      from group_member gm
+      join league_group lg on lg.season_id = gm.season_id and lg.group_tag = gm.group_tag
+      left join player_season_stats st on st.season_id = gm.season_id and st.player_tag = gm.player_tag
+      where gm.season_id = ${s} and gm.group_tag = any(${tags}) and lg.tier_id between ${T_MIN} and ${T_MAX}`;
+  await tx`create index on mr (group_tag, player_tag)`;
+}
+
+/** group_cutoffs for the groups in `mr`, using league_rules_empirical of the season */
+async function upsertCutoffs(tx: any, s: number) {
+  return tx`
       with r as (select mr.*, ((ru.promote_n * mr.n + ${FULL - 1}) / ${FULL})::int pn, ((ru.demote_n * mr.n + ${FULL - 1}) / ${FULL})::int dn
                  from mr join league_rules_empirical ru on ru.season_id = ${s} and ru.tier_id = mr.tier_id),
       c as (select group_tag, tier_id, n, pn, dn,
@@ -246,9 +280,25 @@ async function runChunk(s: number, tags: string[], o: AggOpts, stateFor: (c: { b
         promote_line = excluded.promote_line, promote_next = excluded.promote_next, promote_gap = excluded.promote_gap, promote_tied = excluded.promote_tied,
         promote_bubble = excluded.promote_bubble, demote_line = excluded.demote_line, demote_prev = excluded.demote_prev, demote_gap = excluded.demote_gap,
         demote_tied = excluded.demote_tied, demote_bubble = excluded.demote_bubble`;
+}
 
-    const res = { battles, profile: prof.count, cutoffs: cut.count };
-    await setStateOn(tx, `layers:${s}`, stateFor(res));
-    return res;
-  });
+/** Re-learn the rules and recompute group_cutoffs of a finished season. Does NOT touch player_season_profile (the slow part). */
+export async function refreshRules(s: number, opts: AggOpts): Promise<"done" | "stopped"> {
+  const st = await layersState(s);
+  log("layers", `${iso(s)}: re-learning promotion rules (rules v${RULES_VERSION}) and recomputing group cutoffs`);
+  const r = await learnRules(s);
+  for (const [t, x] of [...r.rules].sort()) log("layers", `  tier ${t - T_MIN + 26}: promote ${x.promote_n} (${x.promote_basis}), demote ${x.demote_n} (${x.demote_basis}), ${x.groups} groups, ${(100 * x.known_share).toFixed(0)}% outcomes known`);
+  const groups = (await sql<{ group_tag: string }[]>`select group_tag from league_group where season_id = ${s} and tier_id between ${T_MIN} and ${T_MAX} order by group_tag collate "C"`).map((g) => g.group_tag);
+  for (let i = 0; i < groups.length; i += opts.chunkGroups) {
+    if (stopFlag.stop) { log("layers", "stopping; run again to redo the cutoffs (cheap, idempotent)"); return "stopped"; }
+    const tags = groups.slice(i, i + opts.chunkGroups);
+    await sql.begin(async (tx) => {
+      await tx.unsafe(`set local work_mem = '${opts.workMem}'`); await tx.unsafe(`set local statement_timeout = '30min'`);
+      await makeMr(tx, s, tags); await upsertCutoffs(tx, s);
+    });
+    if (opts.throttleMs) await sleep(opts.throttleMs);
+  }
+  await setStateOn(sql, `layers:${s}`, { ...st, rulesVersion: RULES_VERSION, rulesAllObserved: r.allObserved, outcomeShare: +r.outcomeShare.toFixed(4), rulesRefreshedAt: new Date().toISOString() });
+  log("layers", `${iso(s)}: rules and cutoffs refreshed (${groups.length} groups)`);
+  return "done";
 }

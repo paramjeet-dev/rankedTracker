@@ -4,7 +4,7 @@
  *   npm run layers -- --once [--season <id>] [--rebuild]
  * Run it after `npm run start:aggregator -- --once` has finished the season. Shares the aggregator's lock, so the two never run together.
  */
-import { sql, log, aggOpts, acquireLock, inspectLayers, layersAction, layersState, buildLayers, seasonState, stopFlag, iso, purgeLayers } from "@coc/core";
+import { sql, log, aggOpts, acquireLock, inspectLayers, layersAction, layersState, buildLayers, refreshRules, seasonState, stopFlag, iso, purgeLayers } from "@coc/core";
 
 process.env.PROC_NAME ??= "layers";
 const argv = process.argv.slice(2), flag = (f: string) => argv.includes(f);
@@ -30,6 +30,7 @@ try {
       if (stopFlag.stop || !i.ready) { if (!i.ready) log("layers", `skip ${iso(s)}: ${i.reason}`); continue; }
       if (action === "up to date") { log("layers", `skip ${iso(s)}: up to date`); continue; }
       if (action === "wait") continue;
+      if (action.startsWith("rules refresh") && !flag("--rebuild")) { if ((await refreshRules(s, opts)) === "done") log("layers", `RULES REFRESHED ${iso(s)}`); continue; }
       if (flag("--rebuild") && st) await purgeLayers(s);
       if (action.startsWith("STALE") && st) await purgeLayers(s);
       const r = await buildLayers(s, opts, i); if (r === "done") log("layers", `DONE ${iso(s)}`);
