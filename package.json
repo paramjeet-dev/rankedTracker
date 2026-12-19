@@ -35,7 +35,8 @@
     "bench": "node --env-file=.env --import tsx scripts/bench.ts",
     "bench:export": "node --env-file=.env --import tsx scripts/export-bench-paths.ts",
     "layers": "node --env-file=.env --import tsx scripts/layers.ts",
-    "archive": "node --env-file=.env --import tsx scripts/archive.ts"
+    "archive": "node --env-file=.env --import tsx scripts/archive.ts",
+    "export:sqlite": "node --env-file=.env --import tsx scripts/export-sqlite.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -1,0 +1,2 @@
+{ "name": "@coc/export", "version": "0.1.0", "type": "module", "main": "src/index.ts",
+  "dependencies": { "@coc/core": "*", "better-sqlite3": "^12.0.0" }, "devDependencies": { "@types/better-sqlite3": "^7.6.0" } }
