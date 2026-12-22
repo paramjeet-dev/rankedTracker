@@ -56,9 +56,11 @@ export function renderGroup(g, names = {}) {
   if (!g) return `<h1>Group not found</h1><p class="muted">This group is not in the data for that season.</p>`;
   const n = g.members.length, pn = g.pn ?? 0, dn = g.dn ?? 0;
   const zone = (r) => (r <= pn ? "promote" : r > n - dn ? "demote" : "");
-  const line = g.pl !== undefined && g.pl !== null
-    ? `<p>Promotion line: <b>${num(g.pl)}</b> trophies for place ${pn} (next player ${num(g.px)}${g.pt ? ", tied: decided by average stars" : `, gap ${num(g.pg)}`}). ${g.pb ?? 0} players within 40 trophies.<br>
-       Demotion line: <b>${num(g.dl)}</b> trophies for place ${n - dn + 1} (last safe ${num(g.dp)}${g.dt ? ", tied" : `, gap ${num(g.dg)}`}). ${g.db ?? 0} players within 40 trophies.</p>` : "";
+  const promoLine = pn > 0 && g.pl !== undefined && g.pl !== null
+    ? `Promotion line: <b>${num(g.pl)}</b> trophies for place ${pn} (next player ${num(g.px)}${g.pt ? ", tied: decided by average stars" : `, gap ${num(g.pg)}`}). ${g.pb ?? 0} players within 40 trophies.` : `Promotion line: not determined for this tier and season.`;
+  const demoLine = dn > 0 && g.dl !== undefined && g.dl !== null
+    ? `Demotion line: <b>${num(g.dl)}</b> trophies for place ${n - dn + 1} (last safe ${num(g.dp)}${g.dt ? ", tied" : `, gap ${num(g.dg)}`}). ${g.db ?? 0} players within 40 trophies.` : `Demotion line: not determined for this tier and season.`;
+  const line = `<p>${promoLine}<br>${demoLine}</p>`;
   return `<h1>Group ${esc(g.grp)}</h1>
   <p>${esc(tierName(g.t))} · ${link.season(g.season.id, g.season.date)} ${badge(g.season.quality)} ${g.gd ? '<span class="badge q-partial" title="Unusually strong group">group of death</span>' : ""}</p>
   <p class="muted">Average trophies ${num(g.at, 0)}, spread ${num(g.sd, 0)}, top-heavy share ${g.t10 === null || g.t10 === undefined ? dash : (100 * g.t10).toFixed(0) + "%"}, difficulty ${signed(g.dz)}${g.b ? ` (${esc(g.b)})` : ""}</p>
@@ -66,7 +68,7 @@ export function renderGroup(g, names = {}) {
   <div class="scroll"><table><thead><tr><th class="r">#</th><th>Player</th><th class="r">Trophies</th><th class="r">Avg ★</th><th class="r">3★</th><th class="r">vs expected</th><th class="r">Tier pctile</th></tr></thead><tbody>
   ${g.members.map((x) => `<tr class="${zone(x.rank)}"><td class="r">${x.rank}</td><td>${link.player(x.tag, names[x.tag] ?? x.tag)}</td><td class="r">${num(x.trophies)}</td><td class="r">${num(x.avg_stars === null ? null : x.avg_stars / 100, 2)}</td><td class="r">${pct(x.three_star)}</td><td class="r">${signed(x.perf === null ? null : x.perf / 1000, 3)}</td><td class="r">${pctile(x.pct_trophies)}</td></tr>`).join("")}
   </tbody></table></div>
-  <p class="muted small">Green rows promote, red rows are demoted. The lines come from the rule observed in the data for this tier and season (${pn} promoted, ${dn} demoted).</p>`;
+  <p class="muted small">Green rows promote, red rows are demoted. The lines come from the rule observed in the data for this tier and season (${pn || "unknown"} promoted, ${dn || "unknown"} demoted).</p>`;
 }
 
 const METRICS = { stars: ["Average stars", (v) => num(v / 100, 2)], three: ["3-star rate", pct], perf: ["Stars vs expected", (v) => signed(v / 1000, 3)], def: ["Best defense (stars conceded vs expected)", (v) => signed(v / 1000, 3)], trophies: ["Trophies", (v) => num(v)] };
@@ -80,10 +82,10 @@ export function renderSeason(ov, state = {}) {
   return `<h1>Season ${esc(s.date)} ${badge(s.quality)}</h1>
   <p class="muted">${s.players.toLocaleString()} players in ${s.groups.toLocaleString()} groups · ${num(s.pctRostered, 0)}% of groups, ${num(s.pctFinal, 0)}% of logs${s.quality === "partial" ? " · <b>partial season</b>: figures come from an incomplete sample" : ""}</p>
   <div class="tabs">${Object.keys(ov.tiers).map((k) => `<a class="tab ${k === String(tier) ? "on" : ""}" href="#/season/${s.id}?tier=${k}&metric=${metric}">${esc(tierName(Number(k)))}</a>`).join("")}</div>
-  ${sm ? `<p class="muted">${sm.players.toLocaleString()} players · average ${num(sm.avg_stars, 2)} stars per attack, 3-star rate ${num(100 * sm.three_star, 1)}%${r ? ` · promoted per group: <b>${r.promote_n}</b> (${esc(r.promote_basis)}), demoted: <b>${r.demote_n}</b> (${esc(r.demote_basis)})` : ""}</p>` : ""}
+  ${sm ? `<p class="muted">${sm.players.toLocaleString()} players · average ${num(sm.avg_stars, 2)} stars per attack, 3-star rate ${num(100 * sm.three_star, 1)}%${r ? ` · promoted per 100: <b>${r.promote_n || "not determined"}</b> (${esc(r.promote_basis)}), demoted: <b>${r.demote_n || "not determined"}</b> (${esc(r.demote_basis)})` : ""}</p>` : ""}
   <div class="tabs">${METRIC_KEYS.map((k) => `<a class="tab ${k === metric ? "on" : ""}" href="#/season/${s.id}?tier=${tier}&metric=${k}">${esc(METRICS[k][0])}</a>`).join("")}</div>
   <table><thead><tr><th class="r">#</th><th>Player</th><th class="r">${esc(METRICS[metric][0])}</th><th>Group</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="muted">No qualifying players.</td></tr>`}</tbody></table>
-  <p class="muted small">Lists need 10+ attacks (5+ defenses for defense) with complete logs. “inferred” rules were read from where players vanish from the tracked tiers; “config” means no data was available.</p>`;
+  <p class="muted small">Lists need 10+ attacks (5+ defenses for defense) with complete logs. “inferred” rules were read from where players vanish from the tracked tiers; “unknown” means the data does not show a clear rule, so no line is drawn.</p>`;
 }
 
 export const renderAbout = () => `<h1>About</h1>

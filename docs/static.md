@@ -38,3 +38,6 @@ R2_ACCOUNT_ID=...  R2_ACCESS_KEY_ID=...  R2_SECRET_ACCESS_KEY=...  R2_BUCKET=coc
 
 ## Tuning name search files
 Each weekly names rebuild gets a new versioned path, so all name files are uploaded again (R2 free tier: 1M writes per month). `NAMES_LEAF_CAP` (default 4000 names per search file) controls how many files that is: bigger = fewer, larger files. `npm run export:static -- --skip-names` keeps the previous names (new players then show no name until the next names rebuild); a monthly names rebuild is a reasonable compromise.
+
+## Versions
+Players use `p/<season>-<ver>`; groups and the season overview use `g|t/<season>-<gver>`. `gver` changes when the learned rules or group cutoffs change (a rules refresh), so a refresh re-uploads only the group files (about 4.6k per season), not the players.

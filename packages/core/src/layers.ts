@@ -15,7 +15,7 @@ import { log } from "./config.js";
 import { type AggOpts, stopFlag, iso, freeGb, seasonState, AGG_VERSION } from "./aggregate.js";
 
 export const LAYERS_VERSION = 1;
-export const RULES_VERSION = 2; // bump to re-learn the rules and cutoffs of finished seasons WITHOUT rebuilding the (slow) player profiles // bump when the logic changes: done seasons then rebuild
+export const RULES_VERSION = 3; // bump to re-learn the rules and cutoffs of finished seasons WITHOUT rebuilding the (slow) player profiles // bump when the logic changes: done seasons then rebuild
 const WEEK = 604800, T_MIN = 105000026, T_MAX = 105000033, BUCKET = 12, FULL = 100, BUBBLE = 40; // BUBBLE: one 3-star attack is worth 40 trophies
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -90,8 +90,14 @@ export function deriveTierRule(groups: number, rk: Map<number, RankRow>) {
 }
 
 /** Learn the promotion / demotion counts per tier from what actually happened to the players of groups with exactly 100 members. */
-export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>; allObserved: boolean; outcomeShare: number }> {
-  const rows = await sql.begin(async (tx) => {
+export async function learnRules(s: number, reuse = false): Promise<{ rules: Map<number, Rule>; allObserved: boolean; outcomeShare: number }> {
+  const stored = reuse ? await sql<RankRow[]>`select tier_id, rank, n, promoted, stayed, demoted from promotion_rank_stats where season_id = ${s}` : [];
+  const rows = stored.length ? await (async () => {
+    // fast path: the outcome query was already run for this season (promotion_rank_stats is kept), only the rule detection is repeated
+    const g = await sql<{ tier_id: number; groups: number }[]>`select tier_id, count(*)::int groups from league_group where season_id = ${s} and members_total = ${FULL} and tier_id between ${T_MIN} and ${T_MAX} group by 1`;
+    const known = new Map<number, number>(); for (const r of stored) known.set(Number(r.tier_id), (known.get(Number(r.tier_id)) ?? 0) + r.n);
+    return { groups: g.map((x) => ({ tier_id: x.tier_id, groups: x.groups, members: x.groups * FULL, known: known.get(Number(x.tier_id)) ?? 0 })), rank: stored };
+  })() : await sql.begin(async (tx) => {
     await tx.unsafe(`set local statement_timeout = '30min'`);
     await tx.unsafe(`set local work_mem = '256MB'`);
     await tx`delete from promotion_rank_stats where season_id = ${s}`;
@@ -130,9 +136,9 @@ export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>;
     const rk = new Map(rows.rank.filter((r) => Number(r.tier_id) === t).map((r) => [r.rank, r]));
     const { pn, dn, pObs, dObs, pInf, dInf } = deriveTierRule(g.groups, rk);
     const c = cfg.get(t);
-    const promote_n = pObs || pInf ? pn : prevPromo.get(t) ?? Math.ceil(Number(c?.promote_rate ?? 0.25) * FULL);
-    const demote_n = dObs || dInf ? dn : prevDemo.get(t) ?? Math.ceil(Number(c?.demote_rate ?? 0.15) * FULL);
-    const promote_basis = pObs ? "observed" : pInf ? "inferred" : prevPromo.has(t) ? "carried" : "config", demote_basis = dObs ? "observed" : dInf ? "inferred" : prevDemo.has(t) ? "carried" : "config";
+    const promote_n = pObs || pInf ? pn : prevPromo.get(t) ?? 0; // 0 = not determined: no line is drawn rather than a guessed one
+    const demote_n = dObs || dInf ? dn : prevDemo.get(t) ?? 0;
+    const promote_basis = pObs ? "observed" : pInf ? "inferred" : prevPromo.has(t) ? "carried" : "unknown", demote_basis = dObs ? "observed" : dInf ? "inferred" : prevDemo.has(t) ? "carried" : "unknown";
     if (!(pObs || pInf) || !(dObs || dInf)) allObserved = false; // 'observed' or 'inferred' on both sides counts as resolved
     rules.set(t, { promote_n, demote_n, promote_basis, demote_basis, groups: g.groups, known_share: g.members ? g.known / g.members : 0 });
   }
@@ -140,8 +146,8 @@ export async function learnRules(s: number): Promise<{ rules: Map<number, Rule>;
   for (const t of (await sql<{ tier_id: number }[]>`select distinct tier_id from league_group where season_id = ${s} and tier_id between ${T_MIN} and ${T_MAX}`).map((r) => Number(r.tier_id))) {
     if (rules.has(t)) continue;
     const c = cfg.get(t); allObserved = false;
-    rules.set(t, { promote_n: prevPromo.get(t) ?? Math.ceil(Number(c?.promote_rate ?? 0.25) * FULL), demote_n: prevDemo.get(t) ?? Math.ceil(Number(c?.demote_rate ?? 0.15) * FULL),
-      promote_basis: prevPromo.has(t) ? "carried" : "config", demote_basis: prevDemo.has(t) ? "carried" : "config", groups: 0, known_share: 0 });
+    rules.set(t, { promote_n: prevPromo.get(t) ?? 0, demote_n: prevDemo.get(t) ?? 0,
+      promote_basis: prevPromo.has(t) ? "carried" : "unknown", demote_basis: prevDemo.has(t) ? "carried" : "unknown", groups: 0, known_share: 0 });
   }
   await sql.begin(async (tx) => {
     await tx`delete from league_rules_empirical where season_id = ${s}`;
@@ -267,8 +273,8 @@ async function upsertCutoffs(tx: any, s: number) {
       with r as (select mr.*, ((ru.promote_n * mr.n + ${FULL - 1}) / ${FULL})::int pn, ((ru.demote_n * mr.n + ${FULL - 1}) / ${FULL})::int dn
                  from mr join league_rules_empirical ru on ru.season_id = ${s} and ru.tier_id = mr.tier_id),
       c as (select group_tag, tier_id, n, pn, dn,
-                   max(trophies) filter (where rk = pn) pl, max(trophies) filter (where rk = pn + 1) pnx,
-                   max(trophies) filter (where rk = n - dn + 1) dl, max(trophies) filter (where rk = n - dn) dpv
+                   max(trophies) filter (where rk = pn and pn > 0) pl, max(trophies) filter (where rk = pn + 1 and pn > 0) pnx,
+                   max(trophies) filter (where rk = n - dn + 1 and dn > 0) dl, max(trophies) filter (where rk = n - dn and dn > 0) dpv
             from r group by 1, 2, 3, 4, 5),
       bub as (select c.group_tag, count(*) filter (where abs(r.trophies - c.pl) <= ${BUBBLE})::int pb, count(*) filter (where abs(r.trophies - c.dl) <= ${BUBBLE})::int db
               from c join r on r.group_tag = c.group_tag group by 1)
@@ -286,7 +292,8 @@ async function upsertCutoffs(tx: any, s: number) {
 export async function refreshRules(s: number, opts: AggOpts): Promise<"done" | "stopped"> {
   const st = await layersState(s);
   log("layers", `${iso(s)}: re-learning promotion rules (rules v${RULES_VERSION}) and recomputing group cutoffs`);
-  const r = await learnRules(s);
+  const reuse = st?.rulesVersion === 2; // the outcome statistics of rules v2 are still valid: only the rule detection and the cutoffs change in v3
+  const r = await learnRules(s, reuse);
   for (const [t, x] of [...r.rules].sort()) log("layers", `  tier ${t - T_MIN + 26}: promote ${x.promote_n} (${x.promote_basis}), demote ${x.demote_n} (${x.demote_basis}), ${x.groups} groups, ${(100 * x.known_share).toFixed(0)}% outcomes known`);
   const groups = (await sql<{ group_tag: string }[]>`select group_tag from league_group where season_id = ${s} and tier_id between ${T_MIN} and ${T_MAX} order by group_tag collate "C"`).map((g) => g.group_tag);
   for (let i = 0; i < groups.length; i += opts.chunkGroups) {

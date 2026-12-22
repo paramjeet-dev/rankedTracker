@@ -6,7 +6,7 @@
 |---|---|---|
 | `player_season_profile` | player, season | Defense: stars/3-star/hold rate conceded, `def_vs_expected` (>0 = worse than the matchup predicts, same frozen model as attacks), average attacker trophies. Schedule: `avg_opp_trophies`, `avg_opp_diff`, `avg_opp_rank_pct`, `sos_delta` (vs random opponents excluding self), `sos_z` (delta / (group stddev / sqrt(attacks)); about N(0,1) for a random schedule) |
 | `promotion_rank_stats` | season, tier, rank | outcome counts by final rank (groups of exactly 100) |
-| `league_rules_empirical` | season, tier | promote/demote counts per 100 learned from outcomes; basis `observed`, `inferred` (an edge whose players leave the tracked tiers: promotion from tier 33, demotion from tier 26; read from where the known players collapse), `carried` (earlier season) or `config` (`league_tier`) |
+| `league_rules_empirical` | season, tier | promote/demote counts per 100 learned from outcomes; basis `observed`, `inferred` (an edge whose players leave the tracked tiers: promotion from tier 33, demotion from tier 26; read from where the known players collapse), `carried` (earlier season) or `unknown` (the data shows no clear rule: the side is stored as 0 and no line is drawn; `league_tier` is no longer used as a guess) |
 | `group_cutoffs` | season, group | trophies at the promotion line and demotion line, gap to the next rank, tie flag, bubble size (players within 40 trophies) |
 
 - Final rank = trophies desc, then average attack stars, then tag (same as `derivePlayerSeasons`).
@@ -17,4 +17,4 @@
 
 ## Rules refresh
 Bumping `RULES_VERSION` (or an old season that predates it) shows as `rules refresh` in `npm run layers -- --plan`; `--once` then re-learns the rules and recomputes `group_cutoffs` only (about 10-25 min per season, dominated by the outcome query) and leaves `player_season_profile` alone. `rules_all_observed` is true when every side is `observed` or `inferred`.
-Check a rule by hand: `select rank, n, promoted, stayed, demoted from promotion_rank_stats where season_id = <id> and tier_id = 105000026 and rank between 30 and 40 order by rank;` (a sharp flip at the line means the rule is exact). `league_tier.promote_rate` is only the fallback.
+Check a rule by hand: `select rank, n, promoted, stayed, demoted from promotion_rank_stats where season_id = <id> and tier_id = 105000026 and rank between 30 and 40 order by rank;` (a sharp flip at the line means the rule is exact). The rules differ by season (the game changed them at the 2026-11-16 season), so always read the rule of the season you are looking at.

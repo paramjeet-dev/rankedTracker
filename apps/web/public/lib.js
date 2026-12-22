@@ -36,11 +36,11 @@ export async function getPlayer(base, m, tagIn) {
 }
 export async function getGroup(base, m, seasonId, grp) {
   const s = m.seasons.find((x) => x.id === Number(seasonId)); if (!s) return null;
-  const b = await getJson(base, `g/${s.id}-${s.ver}/${bucket(grp, BUCKETS.g)}.json.gz`, { optional: true });
+  const b = await getJson(base, `g/${s.id}-${s.gver ?? s.ver}/${bucket(grp, BUCKETS.g)}.json.gz`, { optional: true });
   const g = b?.[grp]; if (!g) return null;
   return { season: s, grp, ...g, members: g.m.map((a) => Object.fromEntries(MEMBER.map((k, i) => [k, a[i]]))) };
 }
-export const getSeasonOverview = (base, m, id) => { const s = m.seasons.find((x) => x.id === Number(id)); return s ? getJson(base, `t/${s.id}-${s.ver}.json.gz`) : null; };
+export const getSeasonOverview = (base, m, id) => { const s = m.seasons.find((x) => x.id === Number(id)); return s ? getJson(base, `t/${s.id}-${s.gver ?? s.ver}.json.gz`) : null; };
 
 /** Name search by prefix (case-insensitive). Returns up to `limit` { name, tag, clan, last }. */
 export async function searchNames(base, m, q, limit = 50) {

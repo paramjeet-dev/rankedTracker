@@ -45,7 +45,7 @@ const METRICS: { key: string; col: string; dir: 1 | -1; ok: (r: any) => boolean 
   { key: "trophies", col: "trophies", dir: -1, ok: (r) => r.trophies !== null },
 ];
 
-export interface StaticSeason { id: number; date: string; ver: string; quality: string; pctRostered: number; pctFinal: number; players: number; groups: number; rulesAllObserved: boolean | null; archived: boolean }
+export interface StaticSeason { id: number; date: string; ver: string; gver: string; quality: string; pctRostered: number; pctFinal: number; players: number; groups: number; rulesAllObserved: boolean | null; archived: boolean }
 
 export async function buildSeasonStatic(root: string, season: number, force: boolean): Promise<StaticSeason> {
   const dir = exportDir();
@@ -55,9 +55,14 @@ export async function buildSeasonStatic(root: string, season: number, force: boo
   const core = new Database(path.join(dir, "core.sqlite"), { readonly: true });
   const srow = core.prepare("select * from seasons where season_id = ?").get(season) as any;
   const ver = crypto.createHash("sha1").update(`${meta.agg_done_at}|${meta.layers_done_at}|${EXPORT_VERSION}|${meta.built_at}`).digest("hex").slice(0, 8);
-  const info: StaticSeason = { id: season, date: meta.date, ver, quality: srow.quality, pctRostered: srow.pct_rostered, pctFinal: srow.pct_final_logs, players: Number(meta.players), groups: srow.groups, rulesAllObserved: srow.rules_all_observed === null ? null : !!srow.rules_all_observed, archived: !!srow.archived };
-  const pDir = path.join(root, "p", `${season}-${ver}`), gDir = path.join(root, "g", `${season}-${ver}`), tFile = path.join(root, "t", `${season}-${ver}.json.gz`);
-  if (!force && fs.existsSync(path.join(pDir, ".complete")) && fs.existsSync(path.join(gDir, ".complete")) && fs.existsSync(tFile)) { sdb.close(); core.close(); log("static", `${meta.date}: up to date (${ver})`); return info; }
+  // groups + season overview depend on the learned rules and cutoffs (core.sqlite), which can be refreshed without touching the shard: their own version
+  const fp = core.prepare("select count(*) c, sum(coalesce(promote_n,0)) a, sum(coalesce(demote_n,0)) b, sum(coalesce(promote_line,0)) c1, sum(coalesce(demote_line,0)) d1, sum(coalesce(promote_next,0)) e1, sum(coalesce(demote_prev,0)) f1, sum(coalesce(promote_bubble,0)) g1, sum(coalesce(demote_bubble,0)) h1 from groups where season_id = ?").get(season);
+  const rf = core.prepare("select group_concat(x, ';') x from (select tier || ':' || promote_n || '/' || promote_basis || '/' || demote_n || '/' || demote_basis || '/' || round(known_share, 3) x from rules where season_id = ? order by tier)").get(season);
+  const gver = crypto.createHash("sha1").update(`${ver}|${JSON.stringify(fp)}|${JSON.stringify(rf)}`).digest("hex").slice(0, 8);
+  const info: StaticSeason = { id: season, date: meta.date, ver, gver, quality: srow.quality, pctRostered: srow.pct_rostered, pctFinal: srow.pct_final_logs, players: Number(meta.players), groups: srow.groups, rulesAllObserved: srow.rules_all_observed === null ? null : !!srow.rules_all_observed, archived: !!srow.archived };
+  const pDir = path.join(root, "p", `${season}-${ver}`), gDir = path.join(root, "g", `${season}-${gver}`), tFile = path.join(root, "t", `${season}-${gver}.json.gz`);
+  const needP = force || !fs.existsSync(path.join(pDir, ".complete")), needG = force || !fs.existsSync(path.join(gDir, ".complete")) || !fs.existsSync(tFile);
+  if (!needP && !needG) { sdb.close(); core.close(); log("static", `${meta.date}: up to date (players ${ver}, groups ${gver})`); return info; }
   const t0 = Date.now(), tmp = path.join(root, ".tmp", `${season}`); fs.rmSync(tmp, { recursive: true, force: true });
   const names = fs.existsSync(path.join(dir, "names.sqlite")) ? new Database(path.join(dir, "names.sqlite"), { readonly: true }) : null;
   const nameOf = names ? names.prepare("select name from names where tag = ?") : null;
@@ -69,7 +74,8 @@ export async function buildSeasonStatic(root: string, season: number, force: boo
   let n = 0;
   for (const r of sdb.prepare(`select ${SHARD_COLS} from p`).iterate() as Iterable<any>) {
     const row = ROW.map((k) => r[k]); // grp is last in ROW
-    pl.add(bucket(r.tag, BUCKETS.p) >> 6, JSON.stringify([r.tag, ...row]));  // 4096 buckets -> 64 temp files
+    if (needP) pl.add(bucket(r.tag, BUCKETS.p) >> 6, JSON.stringify([r.tag, ...row]));  // 4096 buckets -> 64 temp files
+    if (!needG) { if (++n % 1000000 === 0) log("static", `${meta.date}: read ${n.toLocaleString()} players`); continue; }
     gr.add(bucket(r.grp, BUCKETS.g) >> 3, JSON.stringify([r.grp, r.tier, ...MEMBER.map((k) => r[k])])); // 512 buckets -> 64 temp files
     for (const m of METRICS) if (m.ok(r)) { const a = top(r.tier, m.key); a.push({ t: r.tag, v: r[m.col], g: r.grp, n: m.key === "def" ? r.defenses : r.attacks ?? 0 }); if (a.length > TOP_N * 4) trim(a, m.dir); }
     if (++n % 1000000 === 0) log("static", `${meta.date}: read ${n.toLocaleString()} players`);
@@ -78,7 +84,7 @@ export async function buildSeasonStatic(root: string, season: number, force: boo
 
   // pass 2a: player buckets (4096 files, 64 temp files of 64 buckets each)
   const pTmp = pDir + ".tmp", gTmp = gDir + ".tmp"; fs.rmSync(pTmp, { recursive: true, force: true }); fs.rmSync(gTmp, { recursive: true, force: true }); fs.mkdirSync(pTmp, { recursive: true }); fs.mkdirSync(gTmp, { recursive: true });
-  for (let i = 0; i < PASSES; i++) {
+  for (let i = 0; needP && i < PASSES; i++) {
     const bk = new Map<number, Record<string, unknown[]>>();
     for (const l of pl.lines(i)) { const b = bucket(l[0], BUCKETS.p); (bk.get(b) ?? bk.set(b, {}).get(b)!)[l[0]] = l.slice(1); }
     for (const [b, o] of bk) fs.writeFileSync(path.join(pTmp, `${b}.json.gz`), gz(o));
@@ -88,7 +94,7 @@ export async function buildSeasonStatic(root: string, season: number, force: boo
   for (const g of core.prepare("select * from groups where season_id = ?").iterate(season) as Iterable<any>)
     hdr.set(g.grp, { t: g.tier, n: g.n, at: g.avg_trophies, sd: g.stddev, t10: g.top10_share, dz: g.difficulty_z, b: g.basis, gd: g.group_of_death, pn: g.promote_n, dn: g.demote_n, pl: g.promote_line, px: g.promote_next, pg: g.promote_gap, pt: g.promote_tied, pb: g.promote_bubble, dl: g.demote_line, dp: g.demote_prev, dg: g.demote_gap, dt: g.demote_tied, db: g.demote_bubble });
   let groupsWritten = 0;
-  for (let i = 0; i < PASSES; i++) {
+  for (let i = 0; needG && i < PASSES; i++) {
     const files = new Map<number, Record<string, any>>(); const byGrp = new Map<string, { tier: number; m: unknown[][] }>();
     for (const l of gr.lines(i)) { const g = l[0] as string; let e = byGrp.get(g); if (!e) byGrp.set(g, (e = { tier: l[1], m: [] })); e.m.push(l.slice(2)); }
     for (const [g, e] of byGrp) { e.m.sort((a: any, b: any) => a[0] - b[0]); const b = bucket(g, BUCKETS.g); (files.get(b) ?? files.set(b, {}).get(b)!)[g] = { ...(hdr.get(g) ?? { t: e.tier }), m: e.m }; groupsWritten++; }
@@ -102,12 +108,11 @@ export async function buildSeasonStatic(root: string, season: number, force: boo
   for (const r of core.prepare("select * from rules where season_id = ?").all(season) as any[]) if (tiers[r.tier]) tiers[r.tier].rule = r;
   for (const [k, a] of tops) { const [tier, mk] = k.split("|"); const m = METRICS.find((x) => x.key === mk)!; trim(a, m.dir);
     if (tiers[tier]) tiers[tier].top[mk] = a.map((e) => [e.t, e.v, nameOf ? ((nameOf.get(e.t) as any)?.name ?? null) : null, e.g]); }
-  put(tFile + ".tmp", { season: info, tiers, outcomes: core.prepare("select * from rank_outcomes").all() });
-  fs.renameSync(tFile + ".tmp", tFile);
-  fs.writeFileSync(path.join(pTmp, ".complete"), ""); fs.writeFileSync(path.join(gTmp, ".complete"), "");
-  fs.rmSync(pDir, { recursive: true, force: true }); fs.rmSync(gDir, { recursive: true, force: true }); fs.renameSync(pTmp, pDir); fs.renameSync(gTmp, gDir);
+  if (needG) { put(tFile + ".tmp", { season: info, tiers, outcomes: core.prepare("select * from rank_outcomes").all() }); fs.renameSync(tFile + ".tmp", tFile); }
+  if (needP) { fs.writeFileSync(path.join(pTmp, ".complete"), ""); fs.rmSync(pDir, { recursive: true, force: true }); fs.renameSync(pTmp, pDir); } else fs.rmSync(pTmp, { recursive: true, force: true });
+  if (needG) { fs.writeFileSync(path.join(gTmp, ".complete"), ""); fs.rmSync(gDir, { recursive: true, force: true }); fs.renameSync(gTmp, gDir); } else fs.rmSync(gTmp, { recursive: true, force: true });
   sdb.close(); core.close(); names?.close();
-  log("static", `${meta.date}: ${n.toLocaleString()} players, ${groupsWritten.toLocaleString()} groups in ${Math.round((Date.now() - t0) / 1000)}s (ver ${ver})`);
+  log("static", `${meta.date}: ${n.toLocaleString()} players, ${groupsWritten.toLocaleString()} groups in ${Math.round((Date.now() - t0) / 1000)}s (players ${needP ? "rebuilt" : "kept"} ${ver}, groups ${needG ? "rebuilt" : "kept"} ${gver})`);
   return info;
 }
 
@@ -162,7 +167,7 @@ export async function runStatic(o: { season?: number; force?: boolean; skipNames
   const manifest = { version: 1, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons };
   fs.writeFileSync(path.join(root, "manifest.json.tmp"), JSON.stringify(manifest)); fs.renameSync(path.join(root, "manifest.json.tmp"), path.join(root, "manifest.json"));
   // prune versions that are no longer referenced
-  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.ver}`, `t/${s.id}-${s.ver}.json.gz`]), `n/${names.ver}`, `s/${names.ver}`]);
+  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.gver}`, `t/${s.id}-${s.gver}.json.gz`]), `n/${names.ver}`, `s/${names.ver}`]);
   for (const top of ["p", "g", "t", "n", "s"]) for (const e of fs.existsSync(path.join(root, top)) ? fs.readdirSync(path.join(root, top)) : []) if (!keep.has(`${top}/${e}`)) { fs.rmSync(path.join(root, top, e), { recursive: true, force: true }); log("static", `pruned ${top}/${e}`); }
   const du = (d: string): number => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? du(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
   log("static", `done: ${seasons.length} seasons, ${(du(root) / 2 ** 30).toFixed(2)} GB in ${root}`);
