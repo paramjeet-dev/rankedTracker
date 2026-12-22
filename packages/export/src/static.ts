@@ -19,7 +19,9 @@ import { BUCKETS, ROW, MEMBER, bucket, fnv1a, normName, hex } from "../../../app
 import { exportDir, EXPORT_VERSION } from "./index.js";
 
 export const staticDir = () => process.env.STATIC_DIR ?? path.join("data", "static");
-const TOP_N = 100, LEAF_CAP = 1500, MAX_K = 8, PASSES = 64;
+const TOP_N = 100, MAX_K = 8, PASSES = 64;
+/** max names per search file before a prefix is split further (bigger = fewer, larger files = fewer R2 uploads per week; env NAMES_LEAF_CAP) */
+const LEAF_CAP = Number(process.env.NAMES_LEAF_CAP ?? 4000);
 const gz = (o: unknown) => zlib.gzipSync(Buffer.from(JSON.stringify(o)), { level: 6 });
 const put = (file: string, o: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, gz(o)); };
 const SHARD_COLS = `tag, ${ROW.slice(0, -1).join(", ")}, grp`;
@@ -114,7 +116,7 @@ export function buildNamesStatic(root: string, force: boolean, prevVer?: string)
   const db = new Database(path.join(exportDir(), "names.sqlite"), { readonly: true });
   const total = (db.prepare("select count(*) c from names").get() as any).c as number;
   const st = fs.statSync(path.join(exportDir(), "names.sqlite"));
-  const ver = "n" + crypto.createHash("sha1").update(`${st.size}|${st.mtimeMs}|${total}`).digest("hex").slice(0, 8);
+  const ver = "n" + crypto.createHash("sha1").update(`${st.size}|${st.mtimeMs}|${total}|${LEAF_CAP}`).digest("hex").slice(0, 8);
   if (!force && prevVer === ver && fs.existsSync(path.join(root, "n", ver, ".complete"))) { db.close(); return { ver, players: total }; }
   const t0 = Date.now(), all = () => db.prepare("select tag, name, clan_tag, last_season from names").iterate() as Iterable<any>;
   const key = (nn: string, k: number) => Array.from(nn).slice(0, k).join("");
@@ -149,14 +151,14 @@ export function buildNamesStatic(root: string, force: boolean, prevVer?: string)
   return { ver, players: total };
 }
 
-export async function runStatic(o: { season?: number; force?: boolean } = {}) {
+export async function runStatic(o: { season?: number; force?: boolean; skipNames?: boolean } = {}) {
   const root = staticDir(); fs.mkdirSync(root, { recursive: true });
   const core = new Database(path.join(exportDir(), "core.sqlite"), { readonly: true });
   const ids = (core.prepare("select season_id from seasons order by season_id desc").all() as any[]).map((x) => x.season_id as number); core.close();
   let prev: any = null; try { prev = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8")); } catch { /* first run */ }
   const seasons: StaticSeason[] = [];
   for (const id of ids) { if (!fs.existsSync(path.join(exportDir(), `season-${id}.sqlite`))) continue; seasons.push(await buildSeasonStatic(root, id, !!o.force && (!o.season || o.season === id))); }
-  const names = buildNamesStatic(root, !!o.force, prev?.names?.ver);
+  const names = o.skipNames && prev?.names ? (log("static", `names: skipped, keeping ${prev.names.ver}`), prev.names) : buildNamesStatic(root, !!o.force, prev?.names?.ver);
   const manifest = { version: 1, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons };
   fs.writeFileSync(path.join(root, "manifest.json.tmp"), JSON.stringify(manifest)); fs.renameSync(path.join(root, "manifest.json.tmp"), path.join(root, "manifest.json"));
   // prune versions that are no longer referenced

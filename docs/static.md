@@ -35,3 +35,6 @@ R2_ACCOUNT_ID=...  R2_ACCESS_KEY_ID=...  R2_SECRET_ACCESS_KEY=...  R2_BUCKET=coc
 
 ## Tests
 `EXPORT_DIR=<sqlite export of test/synthetic.sql data> node --import tsx test/static.ts` builds the static data, serves it with R2-like headers and checks players, groups, overviews, name search (accents, emoji, quotes, a 3000-name prefix) and the page renderers.
+
+## Tuning name search files
+Each weekly names rebuild gets a new versioned path, so all name files are uploaded again (R2 free tier: 1M writes per month). `NAMES_LEAF_CAP` (default 4000 names per search file) controls how many files that is: bigger = fewer, larger files. `npm run export:static -- --skip-names` keeps the previous names (new players then show no name until the next names rebuild); a monthly names rebuild is a reasonable compromise.
