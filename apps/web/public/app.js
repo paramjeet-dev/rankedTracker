@@ -17,7 +17,7 @@ async function route() {
     else if (parts[0] === "group") {
       const g = await getGroup(base, manifest, parts[1], parts[2]); show(renderGroup(g));
       if (g) document.getElementById("view").insertAdjacentHTML("beforeend", `<p><button id="names">Load player names</button></p>`),
-        document.getElementById("names").onclick = async (ev) => { ev.target.disabled = true; const names = {}; await Promise.all(g.members.map(async (x) => { const p = await getPlayer(base, { ...manifest, seasons: [] }, x.tag); if (p.name) names[x.tag] = p.name; })); show(renderGroup(g, names)); };
+        document.getElementById("names").onclick = async (ev) => { ev.target.disabled = true; const names = {}; await Promise.all(g.members.map(async (x) => { const p = await getPlayer(base, { ...manifest, seasons: [], history: [] }, x.tag); if (p.name) names[x.tag] = p.name; })); show(renderGroup(g, names)); };
     }
     else if (parts[0] === "season") show(renderSeason(await getSeasonOverview(base, manifest, parts[1]), { tier: q.get("tier") ?? undefined, metric: q.get("metric") ?? undefined }));
     else if (parts[0] === "about") show(renderAbout());

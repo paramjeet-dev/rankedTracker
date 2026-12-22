@@ -3,6 +3,9 @@ export const BUCKETS = { p: 4096, g: 512, n: 4096 };
 export const WEEK = 604800;
 // shard row layout in p/<season>/<bucket>.json.gz: { "<tag>": [ ...ROW ] }  (scaled integers, see docs/static.md)
 export const ROW = ["tier", "rank", "trophies", "attacks", "avg_stars", "three_star", "hundred", "near_miss", "exp_stars", "perf", "defenses", "def_hold", "def_conceded", "def_vs_exp", "opp_trophies", "sos_delta", "sos_z", "pct_three", "pct_stars", "pct_perf", "pct_def", "pct_trophies", "flags", "grp"];
+// history-only seasons: { "<tag>": [ ...HIST ] }
+export const HIST = ["tier", "rank", "trophies", "attack_wins", "attack_losses", "defense_wins", "defense_losses", "defense_stars"];
+export const unhist = (a) => { const o = {}; HIST.forEach((k, i) => (o[k] = a[i])); o.attacks = o.attack_wins === null && o.attack_losses === null ? null : (o.attack_wins ?? 0) + (o.attack_losses ?? 0); return o; };
 export const MEMBER = ["rank", "tag", "trophies", "avg_stars", "three_star", "perf", "pct_trophies", "flags"];
 
 export function fnv1a(s) { let h = 0x811c9dc5; const b = new TextEncoder().encode(s); for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }
@@ -28,9 +31,9 @@ export const loadManifest = (base) => getJson(base, "manifest.json");
 export async function getPlayer(base, m, tagIn) {
   const tag = cleanTag(tagIn);
   const nm = (await getJson(base, `n/${m.names.ver}/${bucket(tag, BUCKETS.n)}.json.gz`, { optional: true }))?.[tag] ?? null;
-  const seasons = await Promise.all(m.seasons.map(async (s) => {
+  const seasons = await Promise.all([...m.seasons, ...(m.history ?? []).map((h) => ({ ...h, quality: "history" }))].map(async (s) => {
     const b = await getJson(base, `p/${s.id}-${s.ver}/${bucket(tag, BUCKETS.p)}.json.gz`, { optional: true });
-    return b?.[tag] ? { season: s.id, date: s.date, quality: s.quality, ...unrow(b[tag]) } : null;
+    return b?.[tag] ? { season: s.id, date: s.date, quality: s.quality, ...(s.quality === "history" ? unhist(b[tag]) : unrow(b[tag])) } : null;
   }));
   return { tag, name: nm?.[0] ?? null, clan: nm?.[1] ?? null, last: nm?.[2] ?? null, seasons: seasons.filter(Boolean).sort((a, b) => a.season - b.season) };
 }

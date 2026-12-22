@@ -19,15 +19,16 @@ import { BUCKETS, ROW, MEMBER, bucket, fnv1a, normName, hex } from "../../../app
 import { exportDir, EXPORT_VERSION } from "./index.js";
 
 export const staticDir = () => process.env.STATIC_DIR ?? path.join("data", "static");
-const TOP_N = 100, MAX_K = 8, PASSES = 64;
+const TOP_N = 100, MAX_K = 8;
+export const PASSES = 64;
 /** max names per search file before a prefix is split further (bigger = fewer, larger files = fewer R2 uploads per week; env NAMES_LEAF_CAP) */
 const LEAF_CAP = Number(process.env.NAMES_LEAF_CAP ?? 4000);
 const gz = (o: unknown) => zlib.gzipSync(Buffer.from(JSON.stringify(o)), { level: 6 });
-const put = (file: string, o: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, gz(o)); };
+export const put = (file: string, o: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, gz(o)); };
 const SHARD_COLS = `tag, ${ROW.slice(0, -1).join(", ")}, grp`;
 
 /** Appends lines to PASSES temp files (a few MB buffered per file). */
-class Spool {
+export class Spool {
   private bufs: string[][] = Array.from({ length: PASSES }, () => []); private sizes = new Array(PASSES).fill(0); private fds: number[] = [];
   constructor(private dir: string, private name: string) { fs.mkdirSync(dir, { recursive: true }); for (let i = 0; i < PASSES; i++) this.fds.push(fs.openSync(path.join(dir, `${name}-${i}.jsonl`), "w")); }
   add(i: number, line: string) { this.bufs[i].push(line); this.sizes[i] += line.length; if (this.sizes[i] > 1 << 20) this.flush(i); }
@@ -164,10 +165,12 @@ export async function runStatic(o: { season?: number; force?: boolean; skipNames
   const seasons: StaticSeason[] = [];
   for (const id of ids) { if (!fs.existsSync(path.join(exportDir(), `season-${id}.sqlite`))) continue; seasons.push(await buildSeasonStatic(root, id, !!o.force && (!o.season || o.season === id))); }
   const names = o.skipNames && prev?.names ? (log("static", `names: skipped, keeping ${prev.names.ver}`), prev.names) : buildNamesStatic(root, !!o.force, prev?.names?.ver);
-  const manifest = { version: 1, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons };
+  let history: { id: number; ver: string }[] = []; try { history = JSON.parse(fs.readFileSync(path.join(root, "history.json"), "utf8")); } catch { /* export:history not run */ }
+  history = history.filter((h) => !seasons.some((s) => s.id === h.id)); // a fully exported season wins
+  const manifest = { version: 1, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons, history };
   fs.writeFileSync(path.join(root, "manifest.json.tmp"), JSON.stringify(manifest)); fs.renameSync(path.join(root, "manifest.json.tmp"), path.join(root, "manifest.json"));
   // prune versions that are no longer referenced
-  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.gver}`, `t/${s.id}-${s.gver}.json.gz`]), `n/${names.ver}`, `s/${names.ver}`]);
+  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.gver}`, `t/${s.id}-${s.gver}.json.gz`]), ...history.map((h) => `p/${h.id}-${h.ver}`), `n/${names.ver}`, `s/${names.ver}`]);
   for (const top of ["p", "g", "t", "n", "s"]) for (const e of fs.existsSync(path.join(root, top)) ? fs.readdirSync(path.join(root, top)) : []) if (!keep.has(`${top}/${e}`)) { fs.rmSync(path.join(root, top, e), { recursive: true, force: true }); log("static", `pruned ${top}/${e}`); }
   const du = (d: string): number => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? du(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
   log("static", `done: ${seasons.length} seasons, ${(du(root) / 2 ** 30).toFixed(2)} GB in ${root}`);

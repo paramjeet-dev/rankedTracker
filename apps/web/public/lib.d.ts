@@ -8,3 +8,4 @@ export function getPlayer(base: string, m: any, tag: string): Promise<any>;
 export function getGroup(base: string, m: any, season: number | string, grp: string): Promise<any>;
 export function getSeasonOverview(base: string, m: any, id: number | string): Promise<any>;
 export function searchNames(base: string, m: any, q: string, limit?: number): Promise<any[]>;
+export const HIST: string[]; export function unhist(a: any[]): any;

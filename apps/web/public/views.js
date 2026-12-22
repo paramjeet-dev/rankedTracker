@@ -12,7 +12,7 @@ const link = {
   group: (season, grp, text) => `<a href="#/group/${season}/${encodeURIComponent(grp)}">${esc(text ?? grp)}</a>`,
   season: (id, text) => `<a href="#/season/${id}">${esc(text ?? id)}</a>`,
 };
-const badge = (q) => `<span class="badge q-${esc(q)}" title="${{ full: "Complete data", good: "Mostly complete", partial: "Partial data: numbers are from an incomplete sample of groups" }[q] ?? ""}">${esc(q)}</span>`;
+const badge = (q) => `<span class="badge q-${esc(q)}" title="${{ full: "Complete data", good: "Mostly complete", partial: "Partial data: numbers are from an incomplete sample of groups", history: "Final standing only: no battle statistics for this season" }[q] ?? ""}">${esc(q)}</span>`;
 const dataLine = (s) => `${badge(s.quality)} <span class="muted">${num(s.pctRostered ?? s.pct_rostered, 0)}% of groups, ${num(s.pctFinal ?? s.pct_final_logs, 0)}% of logs</span>`;
 
 export function renderHome(m) {
@@ -46,10 +46,10 @@ export function renderPlayer(p) {
   <p class="muted">${p.clan ? `Clan ${esc(p.clan)} · ` : ""}${p.seasons.length} tracked season${p.seasons.length === 1 ? "" : "s"}</p>
   ${ladderSvg(p.seasons)}
   <div class="scroll"><table><thead><tr><th>Season</th><th>Tier</th><th class="r">Rank</th><th class="r">Trophies</th><th class="r">Attacks</th><th class="r">Avg ★</th><th class="r">3★</th><th class="r">vs expected</th><th class="r">Pctile ★</th><th class="r">Hold</th><th class="r">Def pctile</th><th class="r">Schedule</th></tr></thead><tbody>
-  ${rows.map((r, i, all) => `<tr><td>${link.season(r.season, r.date)} ${badge(r.quality)}</td><td>${esc(tierName(r.tier))} ${move(r, i, all)}</td><td class="r">${link.group(r.season, r.grp, `#${r.rank}`)}</td><td class="r">${num(r.trophies)}</td><td class="r">${num(r.attacks)}</td>
+  ${rows.map((r, i, all) => `<tr><td>${r.quality === "history" ? esc(r.date) : link.season(r.season, r.date)} ${badge(r.quality)}</td><td>${esc(tierName(r.tier))} ${move(r, i, all)}</td><td class="r">${r.grp ? link.group(r.season, r.grp, `#${r.rank}`) : `#${num(r.rank)}`}</td><td class="r">${num(r.trophies)}</td><td class="r">${num(r.attacks)}</td>
   <td class="r">${num(real(r, "avg_stars"), 2)}</td><td class="r">${pct(r.three_star)}</td><td class="r">${signed(real(r, "perf"), 3)}</td><td class="r">${pctile(r.pct_stars)}</td><td class="r">${pct(r.def_hold)}</td><td class="r">${pctile(r.pct_def)}</td><td class="r" title="Average opponent trophies minus what random opponents would average">${signed(r.sos_delta, 0)}</td></tr>`).join("")}
   </tbody></table></div>
-  <p class="muted small">Rank is the final place in the group of 100. “vs expected” is stars per attack above or below what the trophy gap predicts. Percentiles compare with players of the same tier and season (attack figures need 10+ attacks with complete logs). Schedule: positive means tougher opponents than a random draw.</p>`;
+  <p class="muted small">Rank is the final place in the group of 100. “vs expected” is stars per attack above or below what the trophy gap predicts. Percentiles compare with players of the same tier and season (attack figures need 10+ attacks with complete logs). Schedule: positive means tougher opponents than a random draw. “history” seasons have the final standing only.</p>`;
 }
 
 export function renderGroup(g, names = {}) {

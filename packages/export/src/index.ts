@@ -195,3 +195,4 @@ export async function runExport(o: { season?: number; force?: boolean; keepLast?
   return { dir, files, totalGB: gb(total * 2 ** 20) };
 }
 export * from "./static.js";
+export * from "./history.js";
