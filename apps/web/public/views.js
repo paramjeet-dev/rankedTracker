@@ -118,3 +118,12 @@ export function renderRivals(list, names = {}) {
   if (!list.length) return `<p class="muted">No head-to-head battles in the seasons that have battle lists.</p>`;
   return `<h2>Rivals</h2><div class="scroll"><table><thead><tr><th>Player</th><th class="r">Shared seasons</th><th class="r">Attacks on them</th><th class="r">Stars</th><th class="r">Attacks by them</th><th class="r">Stars</th></tr></thead><tbody>${list.map((r) => `<tr><td>${link.player(r.tag, names[r.tag] ?? r.tag)}</td><td class="r">${r.seasons}</td><td class="r">${r.attacks}</td><td class="r">${r.starsFor}</td><td class="r">${r.defenses}</td><td class="r">${r.starsAgainst}</td></tr>`).join("")}</tbody></table></div>`;
 }
+
+export function renderHours({ total, seasons }) {
+  const max = Math.max(...total);
+  if (!max) return `<p class="muted">No collected attacks in the recent seasons.</p>`;
+  const local = (h) => new Date(Date.UTC(2026, 0, 1, h)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const bars = total.map((n, h) => `<g><title>${h}:00 UTC (${local(h)} your time): ${n} attacks</title><rect x="${h * 25 + 2}" y="${110 - (n * 100) / max}" width="21" height="${(n * 100) / max}" fill="#6cb6ff"/>${h % 3 === 0 ? `<text x="${h * 25 + 12}" y="124" font-size="10" text-anchor="middle" fill="currentColor">${h}</text>` : ""}</g>`).join("");
+  return `<h2>Activity by hour (UTC)</h2><svg viewBox="0 0 600 128" style="width:100%;max-width:600px;height:auto" role="img" aria-label="Attacks by hour of day">${bars}</svg>
+  <p class="muted small">Collected attacks from ${seasons} recent season${seasons === 1 ? "" : "s"}. Point at a bar to see your local time.</p>`;
+}

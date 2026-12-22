@@ -1,6 +1,6 @@
 import { DATA_BASE } from "./config.js";
-import { loadManifest, getPlayer, getGroup, getBattles, raceSeries, getRivals, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
-import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, renderRace, renderRivals, esc } from "./views.js";
+import { loadManifest, getPlayer, getGroup, getBattles, raceSeries, getRivals, getHours, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
+import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, renderRace, renderRivals, renderHours, esc } from "./views.js";
 
 async function namesFor(tags) {
   const names = {};
@@ -26,6 +26,7 @@ async function route() {
     show(`<p class="muted">Loading…</p>`);
     if (parts[0] === "player") {
       const p = await getPlayer(base, manifest, parts[1]); show(renderPlayer(p));
+      if (p.seasons.length && manifest.hours?.length) lazyButton("Show activity by hour", async (host) => { host.innerHTML = renderHours(await getHours(base, manifest, p.tag)); });
       if (p.seasons.some((s) => manifest.race?.some((r) => r.id === s.season))) lazyButton("Show rivals", async (host) => {
         const list = await getRivals(base, manifest, p.tag, p.seasons);
         host.innerHTML = renderRivals(list, await namesFor(list.map((r) => r.tag)));

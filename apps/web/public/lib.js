@@ -100,3 +100,13 @@ export async function getRivals(base, m, tag, seasons) {
   }));
   return [...rivals.values()].map((r) => ({ ...r, seasons: r.seasons.size })).sort((a, b) => b.seasons - a.seasons || b.attacks + b.defenses - (a.attacks + a.defenses)).slice(0, 15);
 }
+
+/** A player's attacks per UTC hour, summed over the seasons that have hourly data. */
+export async function getHours(base, m, tag) {
+  const total = new Array(24).fill(0); let seasons = 0;
+  await Promise.all((m.hours ?? []).map(async (h) => {
+    const f = await getJson(base, `h/${h.id}-${h.ver}/${bucket(tag, BUCKETS.p)}.json.gz`, { optional: true });
+    if (f?.[tag]) { seasons++; f[tag].forEach((n, i) => (total[i] += n)); }
+  }));
+  return { total, seasons };
+}
