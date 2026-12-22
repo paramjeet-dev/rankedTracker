@@ -93,3 +93,28 @@ export const renderAbout = () => `<h1>About</h1>
 <p><b>Coverage:</b> “full” seasons have every group and every log. “partial” seasons were only collected for part of the groups before the API stopped serving them; treat their numbers as a sample.</p>
 <p><b>Rules:</b> promotion and demotion counts are learned from what actually happened to players, not assumed.</p>
 <p class="muted small">This content is not affiliated with, endorsed, sponsored, or specifically approved by Supercell and Supercell is not responsible for it. For more information see Supercell’s Fan Content Policy: www.supercell.com/fan-content-policy</p>`;
+
+/** Trophy race: the group's top 5 plus one highlighted player, with the promotion line. */
+export function renderRace(g, series, names = {}, pick) {
+  const top = g.members.slice(0, 5).map((x) => x.tag), tags = pick && !top.includes(pick) ? [...top, pick] : top;
+  const W = 600, H = 300, L = 34, B = 18, WEEKMIN = 10080;
+  const max = Math.max(1, g.pl ?? 0, ...g.members.map((x) => x.trophies ?? 0));
+  const x = (min) => (L + (Math.min(min, WEEKMIN) * (W - L - 6)) / WEEKMIN).toFixed(1), y = (v) => (H - B - (v * (H - B - 8)) / max).toFixed(1);
+  const colors = ["#6cb6ff", "#3fb950", "#d29922", "#a371f7", "#db61a2", "#f85149"];
+  const lines = tags.map((t, i) => {
+    const pts = series.get(t) ?? [[0, 0]], final = g.members.find((m) => m.tag === t)?.trophies, last = pts[pts.length - 1][1];
+    const bonus = final > last ? `<line x1="${x(pts[pts.length - 1][0])}" y1="${y(last)}" x2="${x(WEEKMIN)}" y2="${y(final)}" stroke="${colors[i]}" stroke-dasharray="3 3"/>` : "";
+    return `<polyline fill="none" stroke="${colors[i]}" stroke-width="${t === pick ? 3 : 1.5}" points="${pts.map(([m, v]) => `${x(m)},${y(v)}`).join(" ")}"/>${bonus}`;
+  }).join("");
+  const promo = g.pn > 0 && g.pl != null ? `<line x1="${L}" x2="${W - 6}" y1="${y(g.pl)}" y2="${y(g.pl)}" stroke="currentColor" stroke-dasharray="6 4"/>` : "";
+  const axis = [0, Math.round(max / 2), max].map((v) => `<text x="2" y="${y(v)}" font-size="10" fill="currentColor">${v}</text>`).join("") + [1, 2, 3, 4, 5, 6, 7].map((d) => `<text x="${x((d - 0.5) * 1440)}" y="${H - 4}" font-size="10" text-anchor="middle" fill="currentColor">Day ${d}</text>`).join("");
+  return `<h2>Trophy race</h2><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Trophies over the season">${axis}${promo}${lines}</svg>
+  <p class="small">${tags.map((t, i) => `<span style="color:${colors[i]}">● ${esc(names[t] ?? t)}</span>`).join(" &nbsp; ")}</p>
+  <p><label>Highlight <select id="pick"><option value="">top 5 only</option>${g.members.map((m) => `<option value="${esc(m.tag)}" ${m.tag === pick ? "selected" : ""}>#${m.rank} ${esc(names[m.tag] ?? m.tag)}</option>`).join("")}</select></label></p>
+  <p class="muted small">Rebuilt from the collected battles. A dashed end segment is the gap to the final total (end-of-season defense compensation or uncollected battles). The long dashed line is the promotion line.</p>`;
+}
+
+export function renderRivals(list, names = {}) {
+  if (!list.length) return `<p class="muted">No head-to-head battles in the seasons that have battle lists.</p>`;
+  return `<h2>Rivals</h2><div class="scroll"><table><thead><tr><th>Player</th><th class="r">Shared seasons</th><th class="r">Attacks on them</th><th class="r">Stars</th><th class="r">Attacks by them</th><th class="r">Stars</th></tr></thead><tbody>${list.map((r) => `<tr><td>${link.player(r.tag, names[r.tag] ?? r.tag)}</td><td class="r">${r.seasons}</td><td class="r">${r.attacks}</td><td class="r">${r.starsFor}</td><td class="r">${r.defenses}</td><td class="r">${r.starsAgainst}</td></tr>`).join("")}</tbody></table></div>`;
+}

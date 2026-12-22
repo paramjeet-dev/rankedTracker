@@ -55,3 +55,48 @@ export async function searchNames(base, m, q, limit = 50) {
   for (const f of files) for (const e of f ?? []) if (normName(e[0]).startsWith(k) && !seen.has(e[1])) { seen.add(e[1]); out.push({ name: e[0], tag: e[1], clan: e[2], last: e[3] }); }
   return out.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name)).slice(0, limit);
 }
+
+// per-group battle lists (trophy race, rivals)
+export const RACE_BUCKETS = 4096;
+/** rows: [minute, attacker, defender, stars, destruction, attackerGain, defenderGain] */
+export function packBattles(rows) {
+  rows.sort((a, b) => a[0] - b[0]);
+  const o = { m: [], t: [], a: [], d: [], s: [], p: [], g: [], x: {} }, ix = new Map();
+  const id = (tag) => { let i = ix.get(tag); if (i === undefined) { i = o.m.push(tag) - 1; ix.set(tag, i); } return i; };
+  let last = 0;
+  rows.forEach(([min, a, d, s, p, ag, dg], i) => {
+    o.t.push(min - last); last = min; o.a.push(id(a)); o.d.push(id(d)); o.s.push(s); o.p.push(p); o.g.push(ag);
+    if (dg !== (ag === null ? null : 40 - ag)) o.x[i] = dg; // the defender normally gets 40 minus the attacker's gain
+  });
+  return o;
+}
+export function unpackBattles(o) {
+  let min = 0;
+  return o.t.map((dt, i) => ({ min: (min += dt), a: o.m[o.a[i]], d: o.m[o.d[i]], stars: o.s[i], dest: o.p[i], ag: o.g[i], dg: i in o.x ? o.x[i] : o.g[i] === null ? null : 40 - o.g[i] }));
+}
+/** tag -> [[minute, trophies], ...] */
+export function raceSeries(battles) {
+  const out = new Map();
+  const add = (tag, min, v) => { const a = out.get(tag) ?? out.set(tag, [[0, 0]]).get(tag); a.push([min, a[a.length - 1][1] + (v ?? 0)]); };
+  for (const b of battles) { add(b.a, b.min, b.ag); add(b.d, b.min, b.dg); }
+  return out;
+}
+export async function getBattles(base, m, seasonId, grp) {
+  const r = (m.race ?? []).find((x) => x.id === Number(seasonId)); if (!r) return null;
+  const f = await getJson(base, `r/${r.id}-${r.ver}/${bucket(grp, RACE_BUCKETS)}.json.gz`, { optional: true });
+  return f?.[grp] ? unpackBattles(f[grp]) : null;
+}
+/** Opponents met head to head across the seasons that have battle lists. */
+export async function getRivals(base, m, tag, seasons) {
+  const rivals = new Map();
+  await Promise.all(seasons.filter((s) => s.grp).map(async (s) => {
+    for (const b of (await getBattles(base, m, s.season, s.grp)) ?? []) {
+      if (b.a !== tag && b.d !== tag) continue;
+      const mine = b.a === tag, other = mine ? b.d : b.a;
+      const r = rivals.get(other) ?? rivals.set(other, { tag: other, seasons: new Set(), attacks: 0, starsFor: 0, defenses: 0, starsAgainst: 0 }).get(other);
+      r.seasons.add(s.season);
+      if (mine) { r.attacks++; r.starsFor += b.stars; } else { r.defenses++; r.starsAgainst += b.stars; }
+    }
+  }));
+  return [...rivals.values()].map((r) => ({ ...r, seasons: r.seasons.size })).sort((a, b) => b.seasons - a.seasons || b.attacks + b.defenses - (a.attacks + a.defenses)).slice(0, 15);
+}

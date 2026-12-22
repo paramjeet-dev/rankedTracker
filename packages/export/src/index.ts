@@ -196,3 +196,4 @@ export async function runExport(o: { season?: number; force?: boolean; keepLast?
 }
 export * from "./static.js";
 export * from "./history.js";
+export * from "./race.js";

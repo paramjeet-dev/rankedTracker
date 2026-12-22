@@ -9,3 +9,4 @@ export function getGroup(base: string, m: any, season: number | string, grp: str
 export function getSeasonOverview(base: string, m: any, id: number | string): Promise<any>;
 export function searchNames(base: string, m: any, q: string, limit?: number): Promise<any[]>;
 export const HIST: string[]; export function unhist(a: any[]): any;
+export const RACE_BUCKETS: number; export function packBattles(rows: any[][]): any; export function unpackBattles(o: any): any[];

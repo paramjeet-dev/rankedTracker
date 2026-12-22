@@ -1,7 +1,18 @@
 import { DATA_BASE } from "./config.js";
-import { loadManifest, getPlayer, getGroup, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
-import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, esc } from "./views.js";
+import { loadManifest, getPlayer, getGroup, getBattles, raceSeries, getRivals, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
+import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, renderRace, renderRivals, esc } from "./views.js";
 
+async function namesFor(tags) {
+  const names = {};
+  await Promise.all(tags.map(async (t) => { const p = await getPlayer(base, { ...manifest, seasons: [], history: [] }, t); if (p.name) names[t] = p.name; }));
+  return names;
+}
+/** A button under the page that loads something on demand; it only draws if the page has not changed meanwhile. */
+function lazyButton(label, load) {
+  view.insertAdjacentHTML("beforeend", `<div><p><button>${label}</button></p></div>`);
+  const host = view.lastElementChild, button = host.querySelector("button");
+  button.onclick = async () => { button.disabled = true; try { await load(host); } catch (e) { host.innerHTML = `<p class="muted">Could not load: ${esc(e.message)}</p>`; } };
+}
 const view = document.getElementById("view"), form = document.getElementById("search"), box = document.getElementById("q");
 let manifest;
 const base = DATA_BASE;
@@ -13,11 +24,27 @@ async function route() {
     manifest ??= await loadManifest(base);
     const [path, query = ""] = decodeURIComponent(location.hash.slice(1) || "/").split("?"), parts = path.split("/").filter(Boolean), q = new URLSearchParams(query);
     show(`<p class="muted">Loading…</p>`);
-    if (parts[0] === "player") show(renderPlayer(await getPlayer(base, manifest, parts[1])));
+    if (parts[0] === "player") {
+      const p = await getPlayer(base, manifest, parts[1]); show(renderPlayer(p));
+      if (p.seasons.some((s) => manifest.race?.some((r) => r.id === s.season))) lazyButton("Show rivals", async (host) => {
+        const list = await getRivals(base, manifest, p.tag, p.seasons);
+        host.innerHTML = renderRivals(list, await namesFor(list.map((r) => r.tag)));
+      });
+    }
     else if (parts[0] === "group") {
       const g = await getGroup(base, manifest, parts[1], parts[2]); show(renderGroup(g));
-      if (g) document.getElementById("view").insertAdjacentHTML("beforeend", `<p><button id="names">Load player names</button></p>`),
-        document.getElementById("names").onclick = async (ev) => { ev.target.disabled = true; const names = {}; await Promise.all(g.members.map(async (x) => { const p = await getPlayer(base, { ...manifest, seasons: [], history: [] }, x.tag); if (p.name) names[x.tag] = p.name; })); show(renderGroup(g, names)); };
+      if (g) {
+        let names = {};
+        const roster = async () => (names = await namesFor(g.members.map((x) => x.tag)));
+        if (manifest.race?.some((r) => r.id === g.season.id)) lazyButton("Show trophy race", async (host) => {
+          const battles = await getBattles(base, manifest, g.season.id, g.grp);
+          if (!battles) { host.innerHTML = `<p class="muted">No battles collected for this group.</p>`; return; }
+          const series = raceSeries(battles); await roster();
+          const draw = (pick) => { host.innerHTML = renderRace(g, series, names, pick); host.querySelector("#pick").onchange = (ev) => draw(ev.target.value); };
+          draw("");
+        });
+        lazyButton("Load player names", async () => { await roster(); const table = view.querySelector("table"), tmp = document.createElement("div"); tmp.innerHTML = renderGroup(g, names); table.replaceWith(tmp.querySelector("table")); });
+      }
     }
     else if (parts[0] === "season") show(renderSeason(await getSeasonOverview(base, manifest, parts[1]), { tier: q.get("tier") ?? undefined, metric: q.get("metric") ?? undefined }));
     else if (parts[0] === "about") show(renderAbout());

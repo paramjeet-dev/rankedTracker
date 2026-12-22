@@ -167,11 +167,12 @@ export async function runStatic(o: { season?: number; force?: boolean; skipNames
   const names = o.skipNames && prev?.names ? (log("static", `names: skipped, keeping ${prev.names.ver}`), prev.names) : buildNamesStatic(root, !!o.force, prev?.names?.ver);
   let history: { id: number; ver: string }[] = []; try { history = JSON.parse(fs.readFileSync(path.join(root, "history.json"), "utf8")); } catch { /* export:history not run */ }
   history = history.filter((h) => !seasons.some((s) => s.id === h.id)); // a fully exported season wins
-  const manifest = { version: 1, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons, history };
+  let race: { id: number; ver: string }[] = []; try { race = JSON.parse(fs.readFileSync(path.join(root, "race.json"), "utf8")); } catch { /* export:race not run */ }
+  const manifest = { version: 1, race, builtAt: new Date().toISOString(), buckets: BUCKETS, names, seasons, history };
   fs.writeFileSync(path.join(root, "manifest.json.tmp"), JSON.stringify(manifest)); fs.renameSync(path.join(root, "manifest.json.tmp"), path.join(root, "manifest.json"));
   // prune versions that are no longer referenced
-  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.gver}`, `t/${s.id}-${s.gver}.json.gz`]), ...history.map((h) => `p/${h.id}-${h.ver}`), `n/${names.ver}`, `s/${names.ver}`]);
-  for (const top of ["p", "g", "t", "n", "s"]) for (const e of fs.existsSync(path.join(root, top)) ? fs.readdirSync(path.join(root, top)) : []) if (!keep.has(`${top}/${e}`)) { fs.rmSync(path.join(root, top, e), { recursive: true, force: true }); log("static", `pruned ${top}/${e}`); }
+  const keep = new Set([...seasons.flatMap((s) => [`p/${s.id}-${s.ver}`, `g/${s.id}-${s.gver}`, `t/${s.id}-${s.gver}.json.gz`]), ...history.map((h) => `p/${h.id}-${h.ver}`), ...race.map((r) => `r/${r.id}-${r.ver}`), `n/${names.ver}`, `s/${names.ver}`]);
+  for (const top of ["p", "g", "t", "n", "s", "r"]) for (const e of fs.existsSync(path.join(root, top)) ? fs.readdirSync(path.join(root, top)) : []) if (!keep.has(`${top}/${e}`)) { fs.rmSync(path.join(root, top, e), { recursive: true, force: true }); log("static", `pruned ${top}/${e}`); }
   const du = (d: string): number => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? du(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
   log("static", `done: ${seasons.length} seasons, ${(du(root) / 2 ** 30).toFixed(2)} GB in ${root}`);
   return manifest;
