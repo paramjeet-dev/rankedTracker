@@ -11,3 +11,4 @@ export function searchNames(base: string, m: any, q: string, limit?: number): Pr
 export const HIST: string[]; export function unhist(a: any[]): any;
 export const RACE_BUCKETS: number; export function packBattles(rows: any[][]): any; export function unpackBattles(o: any): any[];
 export function getHours(base: string, m: any, tag: string): Promise<{ total: number[]; seasons: number }>;
+export function getClan(base: string, m: any, tag: string, season?: number | string): Promise<any>;

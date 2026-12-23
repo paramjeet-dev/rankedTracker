@@ -1,6 +1,6 @@
 import { DATA_BASE } from "./config.js";
-import { loadManifest, getPlayer, getGroup, getBattles, raceSeries, getRivals, getHours, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
-import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, renderRace, renderRivals, renderHours, esc } from "./views.js";
+import { loadManifest, getPlayer, getGroup, getBattles, raceSeries, getRivals, getHours, getClan, getSeasonOverview, searchNames, cleanTag } from "./lib.js";
+import { renderHome, renderPlayer, renderGroup, renderSeason, renderAbout, renderSearchResults, renderRace, renderRivals, renderHours, renderClan, esc } from "./views.js";
 
 async function namesFor(tags) {
   const names = {};
@@ -47,6 +47,7 @@ async function route() {
         lazyButton("Load player names", async () => { await roster(); const table = view.querySelector("table"), tmp = document.createElement("div"); tmp.innerHTML = renderGroup(g, names); table.replaceWith(tmp.querySelector("table")); });
       }
     }
+    else if (parts[0] === "clan") show(renderClan(await getClan(base, manifest, parts[1], q.get("season") ?? undefined)));
     else if (parts[0] === "season") show(renderSeason(await getSeasonOverview(base, manifest, parts[1]), { tier: q.get("tier") ?? undefined, metric: q.get("metric") ?? undefined }));
     else if (parts[0] === "about") show(renderAbout());
     else show(renderHome(manifest));

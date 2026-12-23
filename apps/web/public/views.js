@@ -26,7 +26,7 @@ export function renderHome(m) {
 
 export function renderSearchResults(list, q) {
   if (!list.length) return `<p class="muted">No players found starting with “${esc(q)}”. Name search matches the start of a name; try a tag instead.</p>`;
-  return `<table><thead><tr><th>Name</th><th>Tag</th><th>Clan</th></tr></thead><tbody>${list.map((x) => `<tr><td>${link.player(x.tag, x.name)}</td><td>${esc(x.tag)}</td><td>${esc(x.clan ?? "")}</td></tr>`).join("")}</tbody></table>`;
+  return `<table><thead><tr><th>Name</th><th>Tag</th><th>Clan</th></tr></thead><tbody>${list.map((x) => `<tr><td>${link.player(x.tag, x.name)}</td><td>${esc(x.tag)}</td><td>${x.clan ? `<a href="#/clan/${encodeURIComponent(x.clan)}">${esc(x.clan)}</a>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function ladderSvg(rows) {
@@ -43,7 +43,7 @@ export function renderPlayer(p) {
   const rows = p.seasons.slice().reverse();
   const move = (r, i, all) => { const prev = all[i + 1]; if (!prev || r.season - prev.season !== 604800) return ""; return r.tier > prev.tier ? `<span class="up" title="Promoted from ${esc(tierName(prev.tier))}">▲</span>` : r.tier < prev.tier ? `<span class="down" title="Demoted from ${esc(tierName(prev.tier))}">▼</span>` : ""; };
   return `<h1>${esc(p.name ?? p.tag)} <span class="muted">${esc(p.tag)}</span></h1>
-  <p class="muted">${p.clan ? `Clan ${esc(p.clan)} · ` : ""}${p.seasons.length} tracked season${p.seasons.length === 1 ? "" : "s"}</p>
+  <p class="muted">${p.clan ? `Clan <a href="#/clan/${encodeURIComponent(p.clan)}">${esc(p.clan)}</a> · ` : ""}${p.seasons.length} tracked season${p.seasons.length === 1 ? "" : "s"}</p>
   ${ladderSvg(p.seasons)}
   <div class="scroll"><table><thead><tr><th>Season</th><th>Tier</th><th class="r">Rank</th><th class="r">Trophies</th><th class="r">Attacks</th><th class="r">Avg ★</th><th class="r">3★</th><th class="r">vs expected</th><th class="r">Pctile ★</th><th class="r">Hold</th><th class="r">Def pctile</th><th class="r">Schedule</th></tr></thead><tbody>
   ${rows.map((r, i, all) => `<tr><td>${r.quality === "history" ? esc(r.date) : link.season(r.season, r.date)} ${badge(r.quality)}</td><td>${esc(tierName(r.tier))} ${move(r, i, all)}</td><td class="r">${r.grp ? link.group(r.season, r.grp, `#${r.rank}`) : `#${num(r.rank)}`}</td><td class="r">${num(r.trophies)}</td><td class="r">${num(r.attacks)}</td>
@@ -126,4 +126,11 @@ export function renderHours({ total, seasons }) {
   const bars = total.map((n, h) => `<g><title>${h}:00 UTC (${local(h)} your time): ${n} attacks</title><rect x="${h * 25 + 2}" y="${110 - (n * 100) / max}" width="21" height="${(n * 100) / max}" fill="#6cb6ff"/>${h % 3 === 0 ? `<text x="${h * 25 + 12}" y="124" font-size="10" text-anchor="middle" fill="currentColor">${h}</text>` : ""}</g>`).join("");
   return `<h2>Activity by hour (UTC)</h2><svg viewBox="0 0 600 128" style="width:100%;max-width:600px;height:auto" role="img" aria-label="Attacks by hour of day">${bars}</svg>
   <p class="muted small">Collected attacks from ${seasons} recent season${seasons === 1 ? "" : "s"}. Point at a bar to see your local time.</p>`;
+}
+
+export function renderClan(c) {
+  if (!c) return `<p class="muted">Clan data has not been published yet.</p>`;
+  const tabs = c.seasons.map((s) => (s.id === c.season.id ? `<strong>${esc(s.date)}</strong>` : `<a href="#/clan/${encodeURIComponent(c.tag)}?season=${s.id}">${esc(s.date)}</a>`)).join(" · ");
+  return `<h1>${esc(c.name ?? c.tag)}</h1><p class="muted">${esc(c.tag)} · ${c.members.length} tracked player${c.members.length === 1 ? "" : "s"}</p><p>${tabs}</p>
+  <div class="scroll"><table><thead><tr><th>Player</th><th>Tier</th><th class="r">Trophies</th><th class="r">Attack wins</th><th>Group</th></tr></thead><tbody>${c.members.map((x) => `<tr><td>${link.player(x.tag, x.name)}</td><td>${esc(tierName(x.tier))}</td><td class="r">${num(x.trophies)}</td><td class="r">${num(x.wins)}</td><td>${link.group(c.season.id, x.grp, "view")}</td></tr>`).join("")}</tbody></table></div>`;
 }

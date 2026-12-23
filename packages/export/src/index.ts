@@ -198,3 +198,4 @@ export * from "./static.js";
 export * from "./history.js";
 export * from "./race.js";
 export * from "./hours.js";
+export * from "./clans.js";

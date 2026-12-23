@@ -40,6 +40,7 @@
     "export:history": "node --env-file=.env --import tsx scripts/export-history.ts",
     "export:race": "node --env-file=.env --import tsx scripts/export-race.ts",
     "export:hours": "node --env-file=.env --import tsx scripts/export-hours.ts",
+    "export:clans": "node --env-file=.env --import tsx scripts/export-clans.ts",
     "export:static": "node --env-file=.env --import tsx scripts/export-static.ts",
     "publish:r2": "node --env-file=.env --import tsx scripts/publish-r2.ts",
     "web:dev": "node --env-file=.env --import tsx scripts/serve-web.ts"
