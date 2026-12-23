@@ -13,7 +13,7 @@ export const bucket = (key, n) => fnv1a(key) % n;
 export const normName = (s) => String(s ?? "").normalize("NFKC").toLowerCase().trim();
 export const hex = (s) => [...new TextEncoder().encode(s)].map((x) => x.toString(16).padStart(2, "0")).join("");
 export const cleanTag = (t) => { t = String(t).trim().toUpperCase().replace(/O/g, "0"); return t.startsWith("#") ? t : "#" + t; };
-export const tierName = (t) => ({ 26: "Titan I", 27: "Titan II", 28: "Titan III", 29: "Champion I", 30: "Champion II", 31: "Champion III", 32: "Electro", 33: "Electro II" })[t] ?? `Tier ${t}`; // display names are a guess: edit here
+export const tierName = (t) => (t >= 26 && t <= 33 ? `${t <= 27 ? "Titan" : t <= 30 ? "Dragon" : "Electro"} ${t}` : t === 34 ? "Legend III" : `Tier ${t}`);
 export const unrow = (a) => { const o = {}; ROW.forEach((k, i) => (o[k] = a[i])); return o; };
 export const scaled = { avg_stars: 100, exp_stars: 100, def_conceded: 100, sos_z: 100, three_star: 1000, hundred: 1000, near_miss: 1000, perf: 1000, def_hold: 1000, def_vs_exp: 1000 };
 export const real = (o, k) => (o[k] === null || o[k] === undefined ? null : o[k] / (scaled[k] ?? 1));
