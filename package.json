@@ -36,6 +36,7 @@
     "bench:export": "node --env-file=.env --import tsx scripts/export-bench-paths.ts",
     "layers": "node --env-file=.env --import tsx scripts/layers.ts",
     "archive": "node --env-file=.env --import tsx scripts/archive.ts",
+    "weekly": "node --env-file=.env --import tsx scripts/weekly.ts",
     "export:sqlite": "node --env-file=.env --import tsx scripts/export-sqlite.ts",
     "export:history": "node --env-file=.env --import tsx scripts/export-history.ts",
     "export:race": "node --env-file=.env --import tsx scripts/export-race.ts",
